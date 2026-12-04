@@ -6551,31 +6551,24 @@
         // Funcion para el numero de tarjeta de credito/debito
         const formulario = document.querySelector('#number_card');
 
-        formulario.addEventListener('keyup', (e) => {
-            let valorInput = e.target.value;
+        formulario.addEventListener('input', (e) => {
+            let digits = (e.target.value || '').replace(/\D/g, '').slice(0, 16);
 
-            formulario.value = valorInput
-                // Eliminamos espacios en blanco
-                .replace(/\s/g, '')
-                // Eliminar las letras
-                .replace(/\D/g, '')
+            formulario.value = digits
                 // Ponemos espacio cada cuatro numeros
                 .replace(/([0-9]{4})/g, '$1 ')
                 // Elimina el ultimo espaciado
                 .trim();
 
-            if (valorInput == '') {
+            if (digits == '') {
                 $('.badge-card').text(' ');
-            }
-
-            if (valorInput[0] == 4) {
+            } else if (digits[0] == '4') {
                 $('.badge-card').text('Visa ');
-            } else if (valorInput[0] == 5) {
+            } else if (digits[0] == '5') {
                 $('.badge-card').text('Master Card ');
             } else {
                 $('.badge-card').text(' ');
             }
-
         });
 
         formulario.addEventListener('blur', (e) => {
