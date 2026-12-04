@@ -14,16 +14,19 @@ function isGiftCardMethodSelected() {
 }
 
 function isCardMethodSelected() {
+	const checkDesc = (d) => {
+		const cleaned = String(d || "").toUpperCase().replace(/GIFT[\s-]*CARD/g, "");
+		return cleaned.includes("TARJETA") || cleaned.includes("CARD");
+	};
 	if (window.pagoMultipleActivo) {
-		return obtenerMetodosMultiplesSeleccionados().some((m) => {
-			const d = String(m.descripcion || "").toUpperCase();
-			return d.includes("TARJETA") || d.includes("CARD") || String(m.value) === "2";
-		});
+		return obtenerMetodosMultiplesSeleccionados().some((m) =>
+			checkDesc(m.descripcion) || String(m.value) === "2"
+		);
 	}
 	const $sel = $('select[name="paid_by_id_select"] option:selected');
-	const desc = String($sel.data("descripcion") || $sel.text() || "").toUpperCase();
+	const desc = $sel.data("descripcion") || $sel.text() || "";
 	const val = String($('select[name="paid_by_id_select"]').val() || "");
-	return desc.includes("TARJETA") || desc.includes("CARD") || val === "2" || val === "4";
+	return checkDesc(desc) || val === "2" || val === "4";
 }
 
 function maskCardNumber(raw) {
@@ -133,9 +136,10 @@ function metodosPago(dom) {
 function metodoPagoFuncion(descripcion) {
 	if (!descripcion) return null;
 	const txt = String(descripcion).toUpperCase();
+	const cleanedCard = txt.replace(/GIFT[\s-]*CARD/g, "");
 
-	if (txt.includes("TARJETA") || txt.includes("CARD")) return MPtarjeta;
 	if (txt.includes("GIFT")) return MPgiftCard;
+	if (cleanedCard.includes("TARJETA") || cleanedCard.includes("CARD")) return MPtarjeta;
 	if (txt.includes("CHEQUE") || txt.includes("CHECK")) return MPcheque;
 	if (txt.includes("VALE")) return MPvale;
 	if (txt.includes("OTRO")) return MPotros;

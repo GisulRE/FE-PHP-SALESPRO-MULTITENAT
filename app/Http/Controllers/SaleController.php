@@ -694,7 +694,7 @@ class SaleController extends Controller
         if (in_array($codigoMetodoPago, [2, 4], true)) {
             return true;
         }
-        $desc = $this->getSiatMethodDescription($codigoMetodoPago);
+        $desc = preg_replace('/GIFT[\s-]*CARD/', '', $this->getSiatMethodDescription($codigoMetodoPago));
         return str_contains($desc, 'TARJETA') || str_contains($desc, 'CARD');
     }
 
