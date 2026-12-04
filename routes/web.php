@@ -443,6 +443,7 @@ Route::group(['middleware' => ['auth', 'active']], function () {
 	Route::get('return-sale/get_punto_venta/{sucursal}', 'ReturnController@getPuntosVentaParaDevolucion')->name('return-sale.getPuntosVenta');
 	Route::get('return/obtener_bytes_factura/{return_id}', 'ReturnController@getBytesFactura')->name('return.obtener_bytes_factura');
 	Route::get('return-sale/anula_nota/{id}/{id_motivo}', 'ReturnController@anularNotaFiscal')->name('return-sale.anula_nota');
+	Route::post('return-sale/estado_nota_siat', 'ReturnController@consultarEstadoNotaSiat')->name('return-sale.estado-nota-siat');
 	Route::resource('return-sale', 'ReturnController');
 
 	// Rutas de Nota de Crédito-Débito SIAT (Documento Sector 24)

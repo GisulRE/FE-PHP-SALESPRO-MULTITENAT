@@ -106,10 +106,38 @@
                                                         data-target="#imprimir-factura-modal"><i class="fa fa-print"></i>
                                                         Imprimir Nota Crédito/Débito</button>
                                                 </li>
+                                                @if (optional($return->customerSale)->cuf)
+                                                    <li>
+                                                        <button type="button" class="consultar-estado-nota-btn btn btn-link"
+                                                            data-id="{{ $return->id }}"
+                                                            data-cuf="{{ optional($return->customerSale)->cuf }}"
+                                                            data-ptoventa="{{ optional($return->customerSale)->codigo_punto_venta ?? 0 }}"
+                                                            data-sucursal="{{ optional($return->customerSale)->sucursal ?? 0 }}"
+                                                            data-nro-nota="{{ optional($return->customerSale)->nro_factura ?? optional($return->customerSale)->nro_factura_manual ?? '-' }}"
+                                                            data-reference="{{ $return->reference_no }}"
+                                                            data-venta-ref="{{ optional(optional($return->customerSale)->sale)->reference_no ?? '-' }}"
+                                                            data-cliente="{{ optional($return->customerSale)->razon_social ?: ($return->customer->name ?? 'N/A') }}"
+                                                            data-nit="{{ optional($return->customerSale)->valor_documento ?? '-' }}"
+                                                            data-fecha="{{ date($general_setting->date_format, strtotime($return->created_at->toDateString())) . ' ' . $return->created_at->toTimeString() }}"
+                                                            data-total="{{ number_format((float)$return->grand_total, 2, '.', ',') }}">
+                                                            <i class="fa fa-search"></i> Consultar Estado SIAT
+                                                        </button>
+                                                    </li>
+                                                @endif
                                                 @if ($return->is_active)
                                                     <li>
                                                         <button type="button" class="anula-factura-modal btn btn-link"
-                                                            data-id="{{ $return->id }}" data-toggle="modal"
+                                                            data-id="{{ $return->id }}"
+                                                            data-reference="{{ $return->reference_no }}"
+                                                            data-fecha="{{ date($general_setting->date_format, strtotime($return->created_at->toDateString())) . ' ' . $return->created_at->toTimeString() }}"
+                                                            data-nro-nota="{{ optional($return->customerSale)->nro_factura ?? optional($return->customerSale)->nro_factura_manual ?? '-' }}"
+                                                            data-cliente="{{ optional($return->customerSale)->razon_social ?: ($return->customer->name ?? 'N/A') }}"
+                                                            data-nit="{{ optional($return->customerSale)->valor_documento ?? '-' }}"
+                                                            data-correo="{{ optional($return->customerSale)->email ?: 'Sin correo registrado' }}"
+                                                            data-total="{{ number_format((float)$return->grand_total, 2, '.', ',') }}"
+                                                            data-cuf-nota="{{ optional($return->customerSale)->cuf ?? '' }}"
+                                                            data-venta-ref="{{ optional(optional($return->customerSale)->sale)->reference_no ?? '-' }}"
+                                                            data-toggle="modal"
                                                             data-target="#anula-factura-modal"><i
                                                                 class="dripicons-trash"></i>
                                                             Anular Nota Fiscal</button>
@@ -332,8 +360,8 @@
         </div>
         <!--  Modal Anular Nota Crédito/Débito SIAT -->
         <div id="anula-factura-modal" tabindex="-1" role="dialog" aria-labelledby="mySmallModalLabel"
-            aria-hidden="true" class="modal fade bd-example-modal-sm">
-            <div role="document" class="modal-dialog modal-dialog-centered modal-sm" style="max-width: 400px;">
+            aria-hidden="true" class="modal fade">
+            <div role="document" class="modal-dialog modal-dialog-centered" style="max-width: 650px;">
                 <div class="modal-content">
                     <div class="modal-header">
                         <h5 id="exampleModalLabel" class="modal-title">Anular Nota Crédito/Débito</h5>
@@ -341,7 +369,33 @@
                                 aria-hidden="true"><i class="dripicons-cross"></i></span></button>
                     </div>
                     <div class="modal-body">
-                        <div class="col-md-12 form-group">
+                        <p class="italic"><small>Este proceso anulará la Nota Crédito/Débito ante el Servicio de Impuestos (SIAT).</small></p>
+                        <div class="card mb-3">
+                            <div class="card-header bg-light">
+                                <h6 class="mb-0"><i class="fa fa-file-text-o"></i> Datos de la Nota / Factura</h6>
+                            </div>
+                            <div class="card-body">
+                                <div class="row">
+                                    <div class="col-md-6">
+                                        <p class="mb-1"><strong>N° Nota Créd./Déb.:</strong> <span id="modal-ret-nro-nota">-</span></p>
+                                        <p class="mb-1"><strong>Referencia:</strong> <span id="modal-ret-reference">-</span></p>
+                                        <p class="mb-1"><strong>Venta Origen:</strong> <span id="modal-ret-venta-ref">-</span></p>
+                                        <p class="mb-1"><strong>Cliente:</strong> <span id="modal-ret-cliente">-</span></p>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <p class="mb-1"><strong>NIT/CI:</strong> <span id="modal-ret-nit">-</span></p>
+                                        <p class="mb-1"><strong>Fecha:</strong> <span id="modal-ret-fecha">-</span></p>
+                                        <p class="mb-1"><strong>Total Ajustado:</strong> <span id="modal-ret-total">-</span></p>
+                                        <p class="mb-1"><strong>Correo:</strong> <span id="modal-ret-correo">-</span></p>
+                                    </div>
+                                </div>
+                                <hr class="my-2">
+                                <p class="mb-0" style="word-break: break-all;"><strong>CUF Nota:</strong> <small id="modal-ret-cuf-nota" class="text-muted">-</small></p>
+                            </div>
+                        </div>
+
+                        <div class="col-md-12 form-group px-0">
+                            <label>Motivo de Anulación *</label>
                             <select id="motivo" class="form-control selectpicker" name="motivo" required
                                 data-live-search="true" data-live-search-style="begins"
                                 title="Seleccione Motivo de Anulacion...">
@@ -351,11 +405,79 @@
                                 @endforeach
                             </select>
                         </div>
-                        <div class="col-md-12 form-group">
+                        <div class="modal-footer px-0 pb-0">
                             <input type="hidden" name="return_anula_id" required>
-                            <button id="btn_submit" class="btn btn-danger"><i class="dripicons-trash"></i> Anular
-                            </button>
+                            <button id="btn_submit" class="btn btn-danger"><i class="dripicons-trash"></i> Anular</button>
+                            <button type="button" class="btn btn-secondary" data-dismiss="modal">{{ __('file.Close') }}</button>
                         </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <!-- Modal Consultar Estado Nota Crédito/Débito SIAT -->
+        <div id="estado-nota-siat-modal" tabindex="-1" role="dialog" aria-labelledby="estadoNotaSiatLabel"
+            aria-hidden="true" class="modal fade text-left">
+            <div class="modal-dialog modal-lg">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 id="estadoNotaSiatLabel" class="modal-title"><i class="fa fa-search"></i> Estado de Nota de Crédito-Débito en SIAT</h5>
+                        <button type="button" data-dismiss="modal" aria-label="Close" class="close">
+                            <span aria-hidden="true"><i class="dripicons-cross"></i></span>
+                        </button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="card mb-3">
+                            <div class="card-header bg-light">
+                                <h6 class="mb-0"><i class="fa fa-file-text-o"></i> Datos de la Nota</h6>
+                            </div>
+                            <div class="card-body">
+                                <div class="row">
+                                    <div class="col-md-6">
+                                        <p class="mb-1"><strong>N° Nota Créd./Déb.:</strong> <span id="siat-nota-nro">-</span></p>
+                                        <p class="mb-1"><strong>Referencia:</strong> <span id="siat-nota-ref">-</span></p>
+                                        <p class="mb-1"><strong>Venta Origen:</strong> <span id="siat-nota-venta-ref">-</span></p>
+                                        <p class="mb-1"><strong>Cliente:</strong> <span id="siat-nota-cliente">-</span></p>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <p class="mb-1"><strong>NIT/CI:</strong> <span id="siat-nota-nit">-</span></p>
+                                        <p class="mb-1"><strong>Fecha:</strong> <span id="siat-nota-fecha">-</span></p>
+                                        <p class="mb-1"><strong>Total Ajustado:</strong> <span id="siat-nota-total">-</span></p>
+                                        <p class="mb-1"><strong>Estado de la Nota:</strong> <span id="siat-nota-estado-val">-</span></p>
+                                    </div>
+                                </div>
+                                <hr class="my-2">
+                                <p class="mb-0" style="word-break: break-all;"><strong>CUF:</strong> <small id="siat-nota-cuf" class="text-muted">-</small></p>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header bg-light d-flex justify-content-between align-items-center">
+                                <h6 class="mb-0"><i class="fa fa-cloud"></i> Respuesta en Línea del SIAT</h6>
+                                <span id="siat-nota-badge" class="badge badge-secondary">-</span>
+                            </div>
+                            <div class="card-body">
+                                <div class="row">
+                                    <div class="col-md-4">
+                                        <p class="mb-1"><strong>Código Estado:</strong> <span id="siat-nota-codigo">-</span></p>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <p class="mb-1"><strong>Descripción:</strong> <span id="siat-nota-descripcion">-</span></p>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <p class="mb-1"><strong>Transacción:</strong> <span id="siat-nota-transaccion">-</span></p>
+                                    </div>
+                                </div>
+                                <p class="mb-1 mt-2" style="word-break: break-all;"><strong>Código Recepción:</strong> <span id="siat-nota-recepcion">-</span></p>
+                                <div id="siat-nota-mensajes-wrap" class="mt-3" style="display:none;">
+                                    <strong>Mensajes de Recepción SIAT:</strong>
+                                    <ul id="siat-nota-mensajes" class="mb-0 mt-1 pl-3 text-danger"></ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <a id="siat-nota-url-qr" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="display:none;"><i class="fa fa-external-link"></i> Ver Nota en SIAT</a>
+                        <button type="button" class="btn btn-secondary" data-dismiss="modal">{{ __('file.Close') }}</button>
                     </div>
                 </div>
             </div>
@@ -802,9 +924,100 @@
             });
         });
 
+        $(document).on("click", "table.return-list tbody .consultar-estado-nota-btn", function(event) {
+            var $btn = $(this);
+            var returnId = $btn.data('id');
+            var cuf = String($btn.data('cuf') || '').trim();
+            var puntoVenta = $btn.data('ptoventa');
+            var sucursal = $btn.data('sucursal');
+
+            $('#siat-nota-nro').text($btn.data('nro-nota') || '-');
+            $('#siat-nota-ref').text($btn.data('reference') || '-');
+            $('#siat-nota-venta-ref').text($btn.data('venta-ref') || '-');
+            $('#siat-nota-cliente').text($btn.data('cliente') || '-');
+            $('#siat-nota-nit').text($btn.data('nit') || '-');
+            $('#siat-nota-fecha').text($btn.data('fecha') || '-');
+            $('#siat-nota-total').text('Bs. ' + ($btn.data('total') || '0.00'));
+            $('#siat-nota-estado-val').text('-');
+            $('#siat-nota-cuf').text(cuf || '-');
+            $('#siat-nota-codigo').text('-');
+            $('#siat-nota-descripcion').text('-');
+            $('#siat-nota-transaccion').text('-');
+            $('#siat-nota-recepcion').text('-');
+            $('#siat-nota-badge').attr('class', 'badge badge-secondary').text('Consultando...');
+            $('#siat-nota-url-qr').attr('href', '#').hide();
+            $('#siat-nota-mensajes-wrap').hide();
+            $('#siat-nota-mensajes').empty();
+
+            $.ajax({
+                url: "{{ route('return-sale.estado-nota-siat') }}",
+                type: "POST",
+                data: {
+                    return_id: returnId,
+                    cuf: cuf,
+                    punto_venta_id: puntoVenta,
+                    sucursal_id: sucursal
+                },
+                success: function(data) {
+                    if (!data || !data.estado) {
+                        swal('Mensaje Error', (data && data.mensaje) ? data.mensaje : 'No se pudo consultar el estado en SIAT.', 'error');
+                        return;
+                    }
+
+                    var codigoEstado = data.codigo_estado !== null && data.codigo_estado !== undefined ? String(data.codigo_estado) : '-';
+                    var desc = String(data.codigo_descripcion || '-');
+                    var descUpper = desc.toUpperCase();
+                    var badgeClass = 'badge badge-info';
+                    if (codigoEstado === '690' || descUpper === 'VALIDA') {
+                        badgeClass = 'badge badge-success';
+                    } else if (codigoEstado === '691' || descUpper === 'ANULADA' || descUpper.indexOf('RECHAZ') !== -1) {
+                        badgeClass = 'badge badge-danger';
+                    } else if (descUpper.indexOf('OBSERV') !== -1 || descUpper.indexOf('PEND') !== -1) {
+                        badgeClass = 'badge badge-warning';
+                    }
+
+                    $('#siat-nota-badge').attr('class', badgeClass).text(codigoEstado + ' - ' + desc);
+                    $('#siat-nota-estado-val').text(desc);
+                    $('#siat-nota-codigo').text(codigoEstado);
+                    $('#siat-nota-descripcion').text(desc);
+                    $('#siat-nota-transaccion').text(data.istransaccion ? 'Exitosa (true)' : 'No confirmada (false)');
+                    $('#siat-nota-recepcion').text(data.codigo_recepcion || '-');
+
+                    if (data.url_siat) {
+                        $('#siat-nota-url-qr').attr('href', data.url_siat).show();
+                    }
+
+                    if (Array.isArray(data.mensajes_recepcion) && data.mensajes_recepcion.length > 0) {
+                        data.mensajes_recepcion.forEach(function(m) {
+                            var txt = typeof m === 'object' && m !== null
+                                ? ((m.codigo ? '[' + m.codigo + '] ' : '') + (m.descripcion || JSON.stringify(m)))
+                                : String(m);
+                            $('#siat-nota-mensajes').append($('<li>').text(txt));
+                        });
+                        $('#siat-nota-mensajes-wrap').show();
+                    }
+
+                    $('#estado-nota-siat-modal').modal('show');
+                },
+                error: function(request) {
+                    swal("Error", "Error al consultar el estado en SIAT: " + request.responseText, "error");
+                }
+            });
+        });
+
         $(document).on("click", "table.return-list tbody .anula-factura-modal", function(event) {
-            var id = $(this).data('id').toString();
+            var $btn = $(this);
+            var id = $btn.data('id').toString();
             $('input[name="return_anula_id"]').val(id);
+            $('#modal-ret-nro-nota').text($btn.data('nro-nota') || '-');
+            $('#modal-ret-reference').text($btn.data('reference') || '-');
+            $('#modal-ret-venta-ref').text($btn.data('venta-ref') || '-');
+            $('#modal-ret-cliente').text($btn.data('cliente') || '-');
+            $('#modal-ret-nit').text($btn.data('nit') || '-');
+            $('#modal-ret-fecha').text($btn.data('fecha') || '-');
+            $('#modal-ret-total').text('Bs. ' + ($btn.data('total') || '0.00'));
+            $('#modal-ret-correo').text($btn.data('correo') || 'Sin correo registrado');
+            $('#modal-ret-cuf-nota').text($btn.data('cuf-nota') || '-');
             $('#anula-factura-modal').modal('show');
         });
 

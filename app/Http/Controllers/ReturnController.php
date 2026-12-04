@@ -80,9 +80,11 @@ class ReturnController extends Controller
                 'biller:id,name,company_name,email,phone_number,address,city',
                 'customer:id,name,phone_number,address,city',
                 'warehouse:id,name',
-                'user:id,name,email'
+                'user:id,name,email',
+                'customerSale:id,sale_id,nro_factura,nro_factura_manual,razon_social,valor_documento,email,cuf,sucursal,codigo_punto_venta',
+                'customerSale.sale:id,reference_no,grand_total,date_sell'
             ])
-            ->select('id', 'reference_no', 'warehouse_id', 'biller_id', 'customer_id', 'user_id', 'total_tax', 'total_discount', 'total_price', 'order_tax', 'order_tax_rate', 'grand_total', 'return_note', 'staff_note', 'is_active', 'customer_sale_id', 'created_at')
+            ->select('id', 'reference_no', 'warehouse_id', 'biller_id', 'customer_id', 'user_id', 'total_tax', 'total_discount', 'total_price', 'order_tax', 'order_tax_rate', 'grand_total', 'return_note', 'staff_note', 'is_active', 'customer_sale_id', 'cuf', 'created_at')
             ->orderBy('id', 'desc');
 
             if (Auth::user()->role_id > 2 && config('staff_access') == 'own') {
@@ -1173,5 +1175,51 @@ class ReturnController extends Controller
                 "status" => false
             ]);
         }
+    }
+
+    /**
+     * Consulta en línea el estado de una Nota de Crédito-Débito (Sector 24) en SIAT para el tenant activo.
+     */
+    public function consultarEstadoNotaSiat(Request $request)
+    {
+        $returnId = $request->input('return_id');
+        $cuf = trim((string) ($request->input('cuf') ?? ''));
+        $codigoPuntoVenta = $request->input('punto_venta_id');
+        $sucursal = $request->input('sucursal_id');
+
+        if (!empty($returnId)) {
+            $returnRecord = Returns::with('customerSale')->find($returnId);
+            if ($returnRecord && $returnRecord->customerSale) {
+                $cuf = trim((string) ($returnRecord->customerSale->cuf ?? $cuf));
+                if ($codigoPuntoVenta === null || $codigoPuntoVenta === '') {
+                    $codigoPuntoVenta = $returnRecord->customerSale->codigo_punto_venta ?? 0;
+                }
+                if ($sucursal === null || $sucursal === '') {
+                    $sucursal = $returnRecord->customerSale->sucursal ?? 0;
+                }
+            }
+        }
+
+        $cuf = preg_replace('/\s+/', '', $cuf);
+
+        if ($cuf === '') {
+            return response()->json([
+                'estado'  => false,
+                'mensaje' => 'Esta Nota de Crédito-Débito no tiene un CUF registrado para consultar en el SIAT.',
+            ]);
+        }
+
+        $codigoPuntoVenta = ($codigoPuntoVenta !== null && $codigoPuntoVenta !== '') ? (int) $codigoPuntoVenta : 0;
+        $sucursal = ($sucursal !== null && $sucursal !== '') ? (int) $sucursal : 0;
+        $companyId = Auth::check() ? Auth::user()->company_id : null;
+
+        $respuesta = $this->consultarEstadoNotaAjusteGestionada(
+            $cuf,
+            $codigoPuntoVenta,
+            $sucursal,
+            ['company_id' => $companyId]
+        );
+
+        return response()->json($respuesta);
     }
 }

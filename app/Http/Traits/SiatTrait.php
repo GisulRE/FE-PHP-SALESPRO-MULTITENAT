@@ -2534,7 +2534,8 @@ Descripción: " . $data_response['descripcion'];
 
         $bearer = 'Bearer ' . Session::get('token_siat');
         $host = rtrim((string) $posSetting->url_operaciones, '/');
-        $url = $host . '/factura.venta/estado.factura.gestionada';
+        $endpoint = $context['endpoint'] ?? '/factura.venta/estado.factura.gestionada';
+        $url = $host . $endpoint;
 
         $body = [
             'codigoPuntoVenta' => (int) $codigoPuntoVenta,
@@ -2620,6 +2621,15 @@ Descripción: " . $data_response['descripcion'];
             'estado'  => false,
             'mensaje' => $msj,
         ];
+    }
+
+    /**
+     * Consulta el estado de una Nota de Crédito-Débito (Documento de Ajuste) directamente en SIAT.
+     */
+    public function consultarEstadoNotaAjusteGestionada($cuf, $codigoPuntoVenta, $sucursal, array $context = [])
+    {
+        $context['endpoint'] = '/documento.ajuste/consulta.nota.ajuste.gestionada';
+        return $this->consultarEstadoFacturaGestionada($cuf, $codigoPuntoVenta, $sucursal, $context);
     }
     // funcion para reenviar solo una venta facturada
     public function reenviarFactura($cuf, $correo, $telefono)

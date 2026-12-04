@@ -56,4 +56,9 @@ class Returns extends Model
     {
     	return $this->belongsTo('App\User');
     }
+
+    public function customerSale()
+    {
+    	return $this->belongsTo('App\CustomerSale', 'customer_sale_id', 'id');
+    }
 }

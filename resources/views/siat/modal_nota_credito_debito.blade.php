@@ -914,6 +914,9 @@
                         if (typeof window.cargarVentasRecientes === 'function') {
                             try { window.cargarVentasRecientes(); } catch(e) {}
                         }
+                        if (typeof window.filtrarFacturas === 'function') {
+                            try { window.filtrarFacturas(); } catch(e) {}
+                        }
                     } else {
                         self.updateStepper(4);
                         $('#ncd-pre-emit-box').show();
@@ -1166,6 +1169,11 @@
             };
             if (id) {
                 window.NotaCreditoDebitoWizard.openPreviewPdf(id, extraData);
+            }
+        });
+        $('#modal-nota-credito-debito').on('hidden.bs.modal', function() {
+            if (emittedResult && typeof window.filtrarFacturas === 'function') {
+                try { window.filtrarFacturas(); } catch(e) {}
             }
         });
     });
