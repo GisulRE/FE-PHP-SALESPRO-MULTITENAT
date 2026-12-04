@@ -906,7 +906,7 @@ class SaleController extends Controller
                     $cost_total = 0;
                     foreach ($product_list as $key => $child_id) {
                         $child_data = Product::find($child_id);
-                        $cost_total += ($this->costoActualizadoProducto($child_data->id, null, $data['warehouse_id']) * $qty_list[$key]);
+                        $cost_total += ($this->costoActualizadoProducto($child_data->id, null) * $qty_list[$key]);
                         if ($child_data->unit_id != 0 && $child_data->type != 'digital') {
                             $child_warehouse_data = Product_Warehouse::where([
                                 ['product_id', $child_id],
@@ -940,9 +940,9 @@ class SaleController extends Controller
                 } else {
                     if ($lims_product_data->is_variant) {
                         $lims_product_variant_data = ProductVariant::select('id', 'variant_id', 'qty')->FindExactProductWithCode($id, $product_code[$i])->first();
-                        $product_sale['cost'] = $this->costoActualizadoProducto($lims_product_data->id, $lims_product_variant_data->variant_id, $data['warehouse_id']);
+                        $product_sale['cost'] = $this->costoActualizadoProducto($lims_product_data->id, $lims_product_variant_data->variant_id);
                     } else {
-                        $product_sale['cost'] = $this->costoActualizadoProducto($lims_product_data->id, null, $data['warehouse_id']);
+                        $product_sale['cost'] = $this->costoActualizadoProducto($lims_product_data->id, null);
                     }
                 }
 
@@ -6766,9 +6766,22 @@ class SaleController extends Controller
         return sprintf("%02d", $centavos) . '/100';
     }
 
-    function costoActualizadoProducto($id_producto, $id_variant = null, $warehouse_id = null)
+    function costoActualizadoProducto($id_producto, $id_variant = null)
     {
-        return \App\Services\ProductCostService::getProductCost($id_producto, $warehouse_id, $id_variant);
+        $costo = 0;
+        if ($id_variant)
+            $item = ProductPurchase::select('id', 'purchase_id', 'net_unit_cost')->where([['status', true], ['product_id', $id_producto], ['variant_id', $id_variant]])->orderBy('id', 'desc')->first();
+        else
+            $item = ProductPurchase::select('id', 'purchase_id', 'net_unit_cost')->where([['status', true], ['product_id', $id_producto]])->orderBy('id', 'desc')->first();
+        if ($item) {
+            //Log::info("Purchase get Cost id:" . $item->purchase_id);
+            $costo = $item->net_unit_cost;
+        } else {
+            $producto = Product::select('id', 'cost')->find($id_producto);
+            //Log::info("Product get Cost id:" . $producto->id);
+            $costo = $producto->cost;
+        }
+        return $costo;
     }
 
     /**
