@@ -750,6 +750,48 @@ trait SiatTrait
         return null;
     }
 
+    /**
+     * Resuelve de forma consistente codigoMetodoPago, montoGiftCard, montoTotalSujetoIva y numeroTarjeta
+     * para los payloads de emisión de factura SIAT.
+     */
+    private function resolveSiatGiftCardAndCardFields($data_cliente, $data_gift_card, float $montoTotalConDescuento): array
+    {
+        $codigoMetodoPago = max(1, (int) ($data_cliente->tipo_metodo_pago ?? 1));
+        $desc = strtoupper(trim((string) SiatParametricaVario::where('tipo_clasificador', 'tipoMetodoPago')
+            ->where('codigo_clasificador', $codigoMetodoPago)
+            ->value('descripcion')));
+
+        $includesGiftCard = ($codigoMetodoPago === 27) || str_contains($desc, 'GIFT');
+        $cleanedForCard = preg_replace('/GIFT[\s-]*CARD/', '', $desc);
+        $includesCard = in_array($codigoMetodoPago, [2, 4], true)
+            || str_contains($cleanedForCard, 'TARJETA')
+            || str_contains($cleanedForCard, 'CARD');
+
+        $montoGiftCard = 0.0;
+        if ($includesGiftCard) {
+            $rawGc = round((float) ($data_gift_card->amount ?? 0), 2);
+            $montoGiftCard = min($montoTotalConDescuento, max(0.0, $rawGc));
+        }
+        $montoSujetoIva = max(0.0, round($montoTotalConDescuento - $montoGiftCard, 2));
+
+        $numeroTarjeta = null;
+        if ($includesCard && !empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $digits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($digits);
+            if ($len >= 13 && $len <= 16) {
+                $numeroTarjeta = substr($digits, 0, 4) . str_repeat('0', $len - 8) . substr($digits, -4);
+            }
+        }
+
+        return [
+            'codigoMetodoPago' => $codigoMetodoPago,
+            'montoGiftCard' => number_format($montoGiftCard, 2, '.', ''),
+            'montoGiftCardFloat' => $montoGiftCard,
+            'montoTotalSujetoIva' => number_format($montoSujetoIva, 2, '.', ''),
+            'montoTotalSujetoIvaFloat' => $montoSujetoIva,
+            'numeroTarjeta' => $numeroTarjeta,
+        ];
+    }
 
     public function generarFacturaIndividual($id)
     {
@@ -961,7 +1003,7 @@ trait SiatTrait
         }
         
         $montoTotalConDescuento = max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2));
-        $montoSujetoIva = max(0, round($montoTotalConDescuento - (float) ($data_gift_card->amount ?? 0), 2));
+        $paymentFields = $this->resolveSiatGiftCardAndCardFields($data_cliente, $data_gift_card, $montoTotalConDescuento);
 
         // Construir data_body base
         $data_body = [
@@ -979,17 +1021,17 @@ trait SiatTrait
                 'direccion' => $data_siat_cufd->direccion,
                 'fechaEmision' => "",
                 'leyenda' => $data_leyenda->descripcion_leyenda,
-                'montoGiftCard' => number_format($data_gift_card->amount, 2, '.', ''),
+                'montoGiftCard' => $paymentFields['montoGiftCard'],
                 'montoTotal' => number_format($montoTotalConDescuento, 2, '.', ''),
                 'montoTotalMoneda' => number_format($montoTotalConDescuento, 2, '.', ''),
-                'montoTotalSujetoIva' => number_format($montoSujetoIva, 2, '.', ''),
-                "codigoMetodoPago" => max(1, (int) ($data_cliente->tipo_metodo_pago ?? 1)),
+                'montoTotalSujetoIva' => $paymentFields['montoTotalSujetoIva'],
+                "codigoMetodoPago" => $paymentFields['codigoMetodoPago'],
                 "municipio" => $data_sucursal->ciudad_municipio,
 
                 "nombreRazonSocial" => $data_cliente->razon_social,
                 "numeroDocumento" => $data_cliente->valor_documento,
                 "numeroFactura" => (int) $data_cliente->nro_factura,
-                "numeroTarjeta" => $nro_tarjeta ?: null,
+                "numeroTarjeta" => $paymentFields['numeroTarjeta'],
                 "telefono" => $data_sucursal->telefono,
                 "tipoCambio" => 1,
                 "usuario" => $data_cliente->usuario,
@@ -1250,11 +1292,8 @@ trait SiatTrait
 
         $online = ($pos_setting->codigo_emision ?? 1) == 1;
 
-        // Validar codigoMetodoPago (SIAT requiere mínimo 1)
-        $codigoMetodoPago = (int) ($data_cliente->tipo_metodo_pago ?? 1);
-        if ($codigoMetodoPago < 1) {
-            $codigoMetodoPago = 1; // Por defecto 1 = Efectivo
-        }
+        $montoTotalConDescuentoCom = max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2));
+        $paymentFieldsCom = $this->resolveSiatGiftCardAndCardFields($data_cliente, $data_gift_card, $montoTotalConDescuentoCom);
 
         // Construir JSON limpio según especificación SIAT
         $data_body = [
@@ -1268,7 +1307,7 @@ trait SiatTrait
                 'codigoCliente' => (string) $data_cliente->codigofijo,
                 'codigoDocumentoSector' => (int) $data_cliente->codigo_documento_sector,
                 'codigoExcepcion' => (int) $data_cliente->codigo_excepcion,
-                'codigoMetodoPago' => $codigoMetodoPago,
+                'codigoMetodoPago' => $paymentFieldsCom['codigoMetodoPago'],
                 'codigoMoneda' => 1,
                 'codigoPuntoVenta' => (int) $data_p_venta->codigo_punto_venta,
                 'codigoSucursal' => (int) $data_p_venta->sucursal,
@@ -1277,12 +1316,14 @@ trait SiatTrait
                 'descuentoAdicional' => number_format($data_venta->order_discount, 2, '.', ''),
                 'domicilioCliente' => "",
                 'email' => $data_cliente->email,
-                'montoTotal' => number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
-                'montoTotalMoneda' => number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
-                'montoTotalOriginal' => number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
-                'montoTotalSujetoIva' => number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0) - (float) ($data_gift_card->amount ?? 0), 2)), 2, '.', ''),
+                'montoGiftCard' => $paymentFieldsCom['montoGiftCard'],
+                'montoTotal' => number_format($montoTotalConDescuentoCom, 2, '.', ''),
+                'montoTotalMoneda' => number_format($montoTotalConDescuentoCom, 2, '.', ''),
+                'montoTotalOriginal' => number_format($montoTotalConDescuentoCom, 2, '.', ''),
+                'montoTotalSujetoIva' => $paymentFieldsCom['montoTotalSujetoIva'],
                 'nombreRazonSocial' => $data_cliente->razon_social,
                 'numeroDocumento' => $data_cliente->valor_documento,
+                'numeroTarjeta' => $paymentFieldsCom['numeroTarjeta'],
                 'telefono' => $data_sucursal->telefono,
                 'tipoCambio' => 1,
                 'usuario' => $data_cliente->usuario,
@@ -1576,6 +1617,9 @@ trait SiatTrait
             ];
         }
 
+        $montoTotalConDescuentoOff = max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2));
+        $paymentFieldsOff = $this->resolveSiatGiftCardAndCardFields($data_cliente, $data_gift_card, $montoTotalConDescuentoOff);
+
         // Construir data_body según la especificación del nuevo endpoint gestionado
         $data_body = [
             'nit' => (int) $pos_setting->nit_emisor,
@@ -1588,16 +1632,16 @@ trait SiatTrait
                 'numeroDocumento' => (string) $data_cliente->valor_documento,
                 'complemento' => (string) $complemento,
                 'codigoCliente' => (string) $data_cliente->codigofijo,
-                'codigoMetodoPago' => max(1, (int) $data_cliente->tipo_metodo_pago),
-                'numeroTarjeta' => $nro_tarjeta,
-                'montoTotal' => (float) number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
+                'codigoMetodoPago' => $paymentFieldsOff['codigoMetodoPago'],
+                'numeroTarjeta' => $paymentFieldsOff['numeroTarjeta'],
+                'montoTotal' => (float) number_format($montoTotalConDescuentoOff, 2, '.', ''),
                 'codigoMoneda' => 1,
                 'email' => (string) ($data_cliente->email ?? ''),
                 'codigoSucursal' => (int) $data_p_venta->sucursal,
                 'codigoPuntoVenta' => (int) $data_p_venta->codigo_punto_venta,
-                'montoGiftCard' => (float) number_format($data_gift_card->amount, 2, '.', ''),
-                'montoTotalMoneda' => (float) number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
-                'montoTotalSujetoIva' => (float) number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0) - (float) ($data_gift_card->amount ?? 0), 2)), 2, '.', ''),
+                'montoGiftCard' => $paymentFieldsOff['montoGiftCard'],
+                'montoTotalMoneda' => (float) number_format($montoTotalConDescuentoOff, 2, '.', ''),
+                'montoTotalSujetoIva' => $paymentFieldsOff['montoTotalSujetoIva'],
                 'descuentoAdicional' => (float) number_format($data_venta->order_discount, 2, '.', ''),
                 'tipoCambio' => 1,
                 'usuario' => (string) ($data_cliente->usuario ?? (Auth::user() ? Auth::user()->name : 'admin')),
