@@ -6477,7 +6477,20 @@ class SaleController extends Controller
         for ($i = 0; $i < count($list_facturas); $i++) {
             if (isset($list_facturas[$i])) {
                 $rawEstado = trim((string)($list_facturas[$i]['estado'] ?? ''));
-                $esNoOperable = in_array(strtoupper($rawEstado), ['B', 'R', 'RECHAZADA', 'RECHAZADA NO VALIDA']);
+                $estadoUpper = strtoupper($rawEstado);
+                $codigoRecepcionRaw = trim((string)($list_facturas[$i]['codigo_recepcion'] ?? ''));
+                $codigoRecepcionUpper = strtoupper($codigoRecepcionRaw);
+
+                $rawOnline = $list_facturas[$i]['online'] ?? null;
+                $isOnline = ($rawOnline === null)
+                    ? ($codigoRecepcionUpper !== 'CONTINGENCIA')
+                    : filter_var($rawOnline, FILTER_VALIDATE_BOOLEAN);
+
+                $esAnulada = in_array($estadoUpper, ['B', 'N']);
+                $esRechazada = in_array($estadoUpper, ['P', 'R', 'R=RECHAZADA NO VALIDA', 'RECHAZADA', 'RECHAZADA NO VALIDA']);
+                $esNoOperable = $esAnulada || $esRechazada;
+                $esOfflinePendiente = ($estadoUpper === 'A' && !$isOnline);
+
                 $cufActual = trim((string)($list_facturas[$i]['cuf'] ?? ''));
                 $ncdInfo = ($cufActual !== '' && isset($ncdPorCuf[$cufActual])) ? $ncdPorCuf[$cufActual] : null;
                 $tieneNcdVigente = !empty($ncdInfo);
@@ -6488,13 +6501,15 @@ class SaleController extends Controller
                     $op['options'] .= '<button type="button" class="revertir-factura-modal btn btn-secondary" style="background-color: darkorange;" data-id = "' . $list_facturas[$i]['cuf'] . '" title="Revertir Pago"><i class="fa fa-exchange"></i></button>';
                 }
                 if ($canDelete && ($list_facturas[$i]['pago'] == null && !$esNoOperable)) {
-                    if ($tieneNcdVigente) {
+                    if ($esOfflinePendiente) {
+                        $op['options'] .= '<button type="button" class="btn btn-danger disabled" disabled title="No se puede anular: factura en contingencia/offline pendiente de envío y validación en SIAT."><i class="fa fa-trash"></i></button>';
+                    } elseif ($tieneNcdVigente) {
                         $op['options'] .= '<button type="button" class="btn btn-danger disabled" disabled title="No se puede anular: tiene Nota de Crédito-Débito vigente (RND Nº 102100000011). Anule primero la Nota de Crédito-Débito."><i class="fa fa-trash"></i></button>';
                     } else {
                         $op['options'] .= '<button type="button" class="anular-factura-modal btn btn-danger" data-id = "' . $list_facturas[$i]['cuf'] . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" data-toggle="modal" data-target="#anular-factura-modal" title="Anular Factura"><i class="fa fa-trash"></i></button>';
                     }
                 }
-                if ($canDelete && strtoupper($rawEstado) === 'B') {
+                if ($canDelete && $esAnulada) {
                     $op['options'] .= '<button type="button" class="revertir-anulacion-factura-modal btn btn-primary" data-id = "' . $list_facturas[$i]['cuf'] . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" data-docsector = "' . ($list_facturas[$i]['codigoDocumentoSector'] ?? 1) . '" title="Revertir Anulación"><i class="fa fa-undo"></i></button>';
                 }
                 if (!$esNoOperable && ($list_facturas[$i]['codigoDocumentoSector'] ?? 1) != 24) {
@@ -6516,19 +6531,18 @@ class SaleController extends Controller
                     $list_facturas[$i]['documentoSector'] = 'Nota de Credito/Debito';
                 }
 
-                switch (strtoupper($rawEstado)) {
-                    case 'A':
-                        $list_facturas[$i]['estado'] = '<div class="badge badge-success">Activo</div>';
-                        break;
-                    case 'B':
-                        $list_facturas[$i]['estado'] = '<div class="badge badge-danger">Anulado</div>';
-                        break;
-                    case 'R':
-                    case 'R=RECHAZADA NO VALIDA':
-                    case 'RECHAZADA':
-                    case 'RECHAZADA NO VALIDA':
-                        $list_facturas[$i]['estado'] = '<div class="badge badge-danger" style="background-color: #dc3545; color: white;">RECHAZADA NO VALIDA</div>';
-                        break;
+                if ($esAnulada) {
+                    $list_facturas[$i]['estado'] = '<div class="badge badge-danger">Anulado</div>';
+                } elseif ($esRechazada) {
+                    $list_facturas[$i]['estado'] = '<div class="badge badge-danger" style="background-color: #dc3545; color: white;">RECHAZADA NO VALIDA</div>';
+                } elseif ($estadoUpper === 'A' && !$isOnline) {
+                    if ($codigoRecepcionUpper === 'CONTINGENCIA' || $codigoRecepcionUpper === 'PENDIENTE' || $codigoRecepcionUpper === '') {
+                        $list_facturas[$i]['estado'] = '<div class="badge badge-warning" style="background-color: #fd7e14; color: white;" title="Sin enviar en paquete">CONTINGENCIA</div>';
+                    } else {
+                        $list_facturas[$i]['estado'] = '<div class="badge badge-info" style="background-color: #17a2b8; color: white;" title="Pendiente de validación SIAT (Código: ' . e($codigoRecepcionRaw) . ')">PAQUETE ENVIADO</div>';
+                    }
+                } elseif ($estadoUpper === 'A' && $isOnline) {
+                    $list_facturas[$i]['estado'] = '<div class="badge badge-success">Activo</div>';
                 }
                 if ($tieneNcdVigente) {
                     $nros = $ncdInfo['nro_notas'] ?? [];
