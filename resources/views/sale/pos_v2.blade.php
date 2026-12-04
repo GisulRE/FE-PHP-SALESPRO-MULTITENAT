@@ -1526,6 +1526,29 @@
                             min-height: calc(2.25rem + 2px);
                         }
 
+                        #add-payment .bootstrap-select.payment-select {
+                            padding: 0 !important;
+                            border: 0 !important;
+                            background: transparent !important;
+                            width: 100% !important;
+                            box-shadow: none !important;
+                        }
+
+                        #add-payment .bootstrap-select.payment-select .dropdown-toggle {
+                            width: 100% !important;
+                            padding: 0.375rem 1.75rem 0.375rem 0.75rem !important;
+                            display: flex;
+                            align-items: center;
+                            margin: 0 !important;
+                        }
+
+                        #add-payment .bootstrap-select.payment-select .filter-option {
+                            display: flex;
+                            align-items: center;
+                            overflow: hidden;
+                            text-overflow: ellipsis;
+                        }
+
                         #add-payment .payment-list-wrapper {
                             border: 1px solid #dee2e6;
                             border-radius: 8px;

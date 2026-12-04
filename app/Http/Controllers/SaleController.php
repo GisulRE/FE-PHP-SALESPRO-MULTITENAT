@@ -3788,7 +3788,7 @@ class SaleController extends Controller
 
     public function getGiftCard($id_customer)
     {
-        $gift_card = GiftCard::where("is_active", true)->where('customer_id', $id_customer)->where('amount', '>', 'expense')->whereDate('expired_date', '>=', date("Y-m-d"))->get(['id', 'card_no', 'amount', 'expense']);
+        $gift_card = GiftCard::where("is_active", true)->where('customer_id', $id_customer)->whereColumn('amount', '>', 'expense')->whereDate('expired_date', '>=', date("Y-m-d"))->get(['id', 'card_no', 'amount', 'expense']);
         return json_encode($gift_card);
     }
 
