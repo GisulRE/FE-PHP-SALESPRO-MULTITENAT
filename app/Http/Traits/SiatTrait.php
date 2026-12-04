@@ -954,6 +954,9 @@ trait SiatTrait
             $periodoFacturado = trim((string) $data_cliente->mes) . '/' . trim((string) $data_cliente->gestion);
         }
         
+        $montoTotalConDescuento = max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2));
+        $montoSujetoIva = max(0, round($montoTotalConDescuento - (float) ($data_gift_card->amount ?? 0), 2));
+
         // Construir data_body base
         $data_body = [
             'codigoControl' => $data_siat_cufd->codigo_control,
@@ -971,9 +974,9 @@ trait SiatTrait
                 'fechaEmision' => "",
                 'leyenda' => $data_leyenda->descripcion_leyenda,
                 'montoGiftCard' => number_format($data_gift_card->amount, 2, '.', ''),
-                'montoTotal' => number_format($totalVenta, 2, '.', ''),
-                'montoTotalMoneda' => number_format($totalVenta, 2, '.', ''),
-                'montoTotalSujetoIva' => number_format(($totalVenta - $data_gift_card->amount), 2, '.', ''),
+                'montoTotal' => number_format($montoTotalConDescuento, 2, '.', ''),
+                'montoTotalMoneda' => number_format($montoTotalConDescuento, 2, '.', ''),
+                'montoTotalSujetoIva' => number_format($montoSujetoIva, 2, '.', ''),
                 "codigoMetodoPago" => max(1, (int) ($data_cliente->tipo_metodo_pago ?? 1)),
                 "municipio" => $data_sucursal->ciudad_municipio,
 
@@ -1262,10 +1265,10 @@ trait SiatTrait
                 'descuentoAdicional' => number_format($data_venta->order_discount, 2, '.', ''),
                 'domicilioCliente' => "",
                 'email' => $data_cliente->email,
-                'montoTotal' => number_format($totalVenta, 2, '.', ''),
-                'montoTotalMoneda' => number_format($totalVenta, 2, '.', ''),
-                'montoTotalOriginal' => number_format($totalVenta, 2, '.', ''),
-                'montoTotalSujetoIva' => number_format(($totalVenta - $data_gift_card->amount), 2, '.', ''),
+                'montoTotal' => number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
+                'montoTotalMoneda' => number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
+                'montoTotalOriginal' => number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
+                'montoTotalSujetoIva' => number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0) - (float) ($data_gift_card->amount ?? 0), 2)), 2, '.', ''),
                 'nombreRazonSocial' => $data_cliente->razon_social,
                 'numeroDocumento' => $data_cliente->valor_documento,
                 'telefono' => $data_sucursal->telefono,
@@ -1569,14 +1572,14 @@ trait SiatTrait
                 'codigoCliente' => (string) $data_cliente->codigofijo,
                 'codigoMetodoPago' => max(1, (int) $data_cliente->tipo_metodo_pago),
                 'numeroTarjeta' => $nro_tarjeta,
-                'montoTotal' => (float) number_format($totalVenta, 2, '.', ''),
+                'montoTotal' => (float) number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
                 'codigoMoneda' => 1,
                 'email' => (string) ($data_cliente->email ?? ''),
                 'codigoSucursal' => (int) $data_p_venta->sucursal,
                 'codigoPuntoVenta' => (int) $data_p_venta->codigo_punto_venta,
                 'montoGiftCard' => (float) number_format($data_gift_card->amount, 2, '.', ''),
-                'montoTotalMoneda' => (float) number_format($totalVenta, 2, '.', ''),
-                'montoTotalSujetoIva' => (float) number_format(($totalVenta - $data_gift_card->amount), 2, '.', ''),
+                'montoTotalMoneda' => (float) number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0), 2)), 2, '.', ''),
+                'montoTotalSujetoIva' => (float) number_format(max(0, round((float) $totalVenta - (float) ($data_venta->order_discount ?? 0) - (float) ($data_gift_card->amount ?? 0), 2)), 2, '.', ''),
                 'descuentoAdicional' => (float) number_format($data_venta->order_discount, 2, '.', ''),
                 'tipoCambio' => 1,
                 'usuario' => (string) ($data_cliente->usuario ?? (Auth::user() ? Auth::user()->name : 'admin')),
