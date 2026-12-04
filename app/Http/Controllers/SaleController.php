@@ -5220,6 +5220,24 @@ class SaleController extends Controller
             }
         }
 
+        $cufParaValidacion = $tipo_id ? $identificador_clean : ($wa_customer_sale->cuf ?? null);
+        if (
+            $cufParaValidacion
+            && (!$wa_customer_sale || (int) ($wa_customer_sale->codigo_documento_sector ?? 1) !== 24)
+        ) {
+            $ncdActivas = $this->obtenerNotasCreditoDebitoActivasPorCuf(
+                [$cufParaValidacion],
+                Auth::check() ? Auth::user()->company_id : null
+            );
+            if (!empty($ncdActivas[$cufParaValidacion])) {
+                $nros = $ncdActivas[$cufParaValidacion]['nro_notas'] ?? [];
+                $detalleNotas = !empty($nros) ? ' (N° ' . implode(', ', $nros) . ')' : '';
+                $msgNcd = 'No se puede anular la factura porque tiene una Nota de Crédito-Débito vigente asociada' . $detalleNotas . ' (RND Nº 102100000011). Debe anular primero la Nota de Crédito-Débito para liberar la factura.';
+                $respNcd = ['estado' => false, 'mensaje' => $msgNcd];
+                return $tipo_id ? $respNcd : redirect()->back()->withErrors($msgNcd);
+            }
+        }
+
         $respuesta = $this->anularFactura($identificador_clean, $motivo_anulacion_id, $tipo_id, $punto_venta_id, $sucursal_id);
         Log::info("Response Front => " . json_encode($respuesta));
 
@@ -5410,6 +5428,105 @@ class SaleController extends Controller
         }
 
         return response()->json($respuesta);
+    }
+
+    /**
+     * Identifica facturas que tienen al menos una Nota de Crédito-Débito vigente asociada en el tenant activo.
+     * Retorna un mapa indexado por el CUF de la factura original: [cuf => ['count' => int, 'nro_notas' => array]].
+     */
+    private function obtenerNotasCreditoDebitoActivasPorCuf(array $cufs, $companyId = null): array
+    {
+        $cufsLimpios = array_values(array_unique(array_filter(array_map(function ($c) {
+            return trim((string) $c);
+        }, $cufs))));
+
+        if (empty($cufsLimpios)) {
+            return [];
+        }
+
+        $companyId = $companyId ?? (Auth::check() ? Auth::user()->company_id : null);
+        $resultado = [];
+
+        $csQuery = function () use ($companyId) {
+            return $companyId !== null
+                ? CustomerSale::withoutGlobalScope('company')->where('company_id', $companyId)
+                : CustomerSale::query();
+        };
+
+        // 1. Vincular CUF original -> sale_id y buscar Notas de Crédito-Débito (sector 24) vigentes para esos sale_id
+        $origPorSaleId = $csQuery()
+            ->whereIn('cuf', $cufsLimpios)
+            ->where(function ($q) {
+                $q->whereNull('codigo_documento_sector')
+                  ->orWhere('codigo_documento_sector', '!=', 24);
+            })
+            ->get(['sale_id', 'cuf']);
+
+        $saleIdACufs = [];
+        foreach ($origPorSaleId as $row) {
+            if (!empty($row->sale_id) && !empty($row->cuf)) {
+                $saleIdACufs[(int) $row->sale_id][] = trim((string) $row->cuf);
+            }
+        }
+
+        if (!empty($saleIdACufs)) {
+            $notasSector24 = $csQuery()
+                ->whereIn('sale_id', array_keys($saleIdACufs))
+                ->where('codigo_documento_sector', 24)
+                ->where(function ($q) {
+                    $q->whereNull('estado_factura')
+                      ->orWhereRaw("UPPER(TRIM(estado_factura)) != 'ANULADO'");
+                })
+                ->get(['sale_id', 'nro_factura', 'nro_factura_manual']);
+
+            foreach ($notasSector24 as $nota) {
+                $nro = $nota->nro_factura ?? $nota->nro_factura_manual;
+                foreach ($saleIdACufs[(int) $nota->sale_id] ?? [] as $origCuf) {
+                    if (!isset($resultado[$origCuf])) {
+                        $resultado[$origCuf] = ['count' => 0, 'nro_notas' => []];
+                    }
+                    $resultado[$origCuf]['count']++;
+                    if ($nro !== null && $nro !== '' && !in_array($nro, $resultado[$origCuf]['nro_notas'])) {
+                        $resultado[$origCuf]['nro_notas'][] = $nro;
+                    }
+                }
+            }
+        }
+
+        // 2. Respaldo por tabla returns (returns.cuf apunta al CUF original) excluyendo notas anuladas en customer_sales
+        $returnsQuery = $companyId !== null
+            ? \App\Returns::withoutGlobalScope('company')->where('returns.company_id', $companyId)
+            : \App\Returns::query();
+
+        $returnsActivos = $returnsQuery
+            ->leftJoin('customer_sales as cs_ncd', 'returns.customer_sale_id', '=', 'cs_ncd.id')
+            ->whereIn('returns.cuf', $cufsLimpios)
+            ->where('returns.is_active', true)
+            ->where(function ($q) {
+                $q->whereNull('cs_ncd.id')
+                  ->orWhereNull('cs_ncd.estado_factura')
+                  ->orWhereRaw("UPPER(TRIM(cs_ncd.estado_factura)) != 'ANULADO'");
+            })
+            ->get(['returns.cuf', 'cs_ncd.nro_factura', 'cs_ncd.nro_factura_manual']);
+
+        foreach ($returnsActivos as $ret) {
+            $origCuf = trim((string) $ret->cuf);
+            if ($origCuf === '') {
+                continue;
+            }
+            if (!isset($resultado[$origCuf])) {
+                $resultado[$origCuf] = ['count' => 0, 'nro_notas' => []];
+            }
+            $nro = $ret->nro_factura ?? $ret->nro_factura_manual;
+            if ($nro !== null && $nro !== '' && !in_array($nro, $resultado[$origCuf]['nro_notas'])) {
+                $resultado[$origCuf]['nro_notas'][] = $nro;
+            }
+            if ($resultado[$origCuf]['count'] === 0) {
+                $resultado[$origCuf]['count'] = 1;
+            }
+        }
+
+        return $resultado;
     }
 
     /**
@@ -6320,21 +6437,34 @@ class SaleController extends Controller
         $totalFiltered = $list_size;
         
         Log::info("Total facturas encontradas: " . count($list_facturas));
+
+        $cufsPagina = [];
+        foreach ($list_facturas as $itemFactura) {
+            if (!empty($itemFactura['cuf']) && (int)($itemFactura['codigoDocumentoSector'] ?? 1) !== 24) {
+                $cufsPagina[] = $itemFactura['cuf'];
+            }
+        }
+        $ncdPorCuf = $this->obtenerNotasCreditoDebitoActivasPorCuf($cufsPagina, $user ? $user->company_id : null);
         
         for ($i = 0; $i < count($list_facturas); $i++) {
             if (isset($list_facturas[$i])) {
                 $rawEstado = trim((string)($list_facturas[$i]['estado'] ?? ''));
                 $esNoOperable = in_array(strtoupper($rawEstado), ['B', 'R', 'RECHAZADA', 'RECHAZADA NO VALIDA']);
+                $cufActual = trim((string)($list_facturas[$i]['cuf'] ?? ''));
+                $ncdInfo = ($cufActual !== '' && isset($ncdPorCuf[$cufActual])) ? $ncdPorCuf[$cufActual] : null;
+                $tieneNcdVigente = !empty($ncdInfo);
 
                 $op['options'] = '<div class="btn-group">';
                 $op['options'] .= '<button type="button" class="imprimir-factura-modal btn btn-info" data-id = "' . $list_facturas[$i]['cuf'] . '" data-toggle="modal" data-target="#imprimir-factura-modal" title="Imprimir"><i class="fa fa-print"></i></button>';
-                if ($list_facturas[$i]['pago'] == null && !$esNoOperable) {
-                    $op['options'] .= '<button type="button" class="pagar-factura-modal btn btn-warning" data-id = "' . $list_facturas[$i]['cuf'] . '" title="Pagar"><i class="fa fa-money"></i></button>';
-                } else if ($list_facturas[$i]['pago'] != null && !$esNoOperable) {
+                if ($list_facturas[$i]['pago'] != null && !$esNoOperable) {
                     $op['options'] .= '<button type="button" class="revertir-factura-modal btn btn-secondary" style="background-color: darkorange;" data-id = "' . $list_facturas[$i]['cuf'] . '" title="Revertir Pago"><i class="fa fa-exchange"></i></button>';
                 }
                 if ($canDelete && ($list_facturas[$i]['pago'] == null && !$esNoOperable)) {
-                    $op['options'] .= '<button type="button" class="anular-factura-modal btn btn-danger" data-id = "' . $list_facturas[$i]['cuf'] . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" data-toggle="modal" data-target="#anular-factura-modal" title="Anular Factura"><i class="fa fa-trash"></i></button>';
+                    if ($tieneNcdVigente) {
+                        $op['options'] .= '<button type="button" class="btn btn-danger disabled" disabled title="No se puede anular: tiene Nota de Crédito-Débito vigente (RND Nº 102100000011). Anule primero la Nota de Crédito-Débito."><i class="fa fa-trash"></i></button>';
+                    } else {
+                        $op['options'] .= '<button type="button" class="anular-factura-modal btn btn-danger" data-id = "' . $list_facturas[$i]['cuf'] . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" data-toggle="modal" data-target="#anular-factura-modal" title="Anular Factura"><i class="fa fa-trash"></i></button>';
+                    }
                 }
                 if ($canDelete && strtoupper($rawEstado) === 'B') {
                     $op['options'] .= '<button type="button" class="revertir-anulacion-factura-modal btn btn-primary" data-id = "' . $list_facturas[$i]['cuf'] . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" data-docsector = "' . ($list_facturas[$i]['codigoDocumentoSector'] ?? 1) . '" title="Revertir Anulación"><i class="fa fa-undo"></i></button>';
@@ -6371,6 +6501,11 @@ class SaleController extends Controller
                     case 'RECHAZADA NO VALIDA':
                         $list_facturas[$i]['estado'] = '<div class="badge badge-danger" style="background-color: #dc3545; color: white;">RECHAZADA NO VALIDA</div>';
                         break;
+                }
+                if ($tieneNcdVigente) {
+                    $nros = $ncdInfo['nro_notas'] ?? [];
+                    $nroNotasTxt = !empty($nros) ? ' (#' . implode(', #', $nros) . ')' : '';
+                    $list_facturas[$i]['estado'] .= '<br><span class="badge mt-1" style="background-color: #6f42c1; color: white;" title="Tiene Nota de Crédito-Débito vigente (RND Nº 102100000011): anule primero la Nota para liberar esta factura."><i class="fa fa-file-text-o"></i> Con Nota Créd./Déb.' . $nroNotasTxt . '</span>';
                 }
                 $list_invoices[] = $list_facturas[$i];
             } else {

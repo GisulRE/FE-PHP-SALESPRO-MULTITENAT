@@ -88,39 +88,39 @@
                                 class="dripicons-search"></i> Buscar</button>
                     </div>
                     @if (in_array('lv_facturas_cobradas', $all_permission))
-                        <div class="col-md-2" style="margin-top: 2rem !important;">
+                        <div class="col-md-2 d-none" style="margin-top: 2rem !important;">
                             <label> &nbsp;</label>
-                            <a href="#" class="btn btn-info" onclick="mostrarFacturas()"><i
+                            <button type="button" class="btn btn-info" onclick="mostrarFacturas()"><i
                                     class="dripicons-blog"></i>
-                                Facturas Cobradas</a>
+                                Facturas Cobradas</button>
                         </div>
                     @endif
                     @if (in_array('lv_facturas_revertidas', $all_permission))
-                        <div class="col-md-2">
+                        <div class="col-md-2 d-none">
                             <label> &nbsp;</label>
-                            <a href="#" class="btn btn-info" onclick="mostrarReporteRevertidos()"><i
-                                    class="dripicons-document"></i> Facturas Revertidas</a>
+                            <button type="button" class="btn btn-info" onclick="mostrarReporteRevertidos()"><i
+                                    class="dripicons-document"></i> Facturas Revertidas</button>
                         </div>
                     @endif
                     @if (in_array('lv_arqueogralpdf', $all_permission))
-                        <div class="col-md-2" style="margin-top: 2rem !important;">
+                        <div class="col-md-2 d-none" style="margin-top: 2rem !important;">
                             <label> &nbsp;</label>
-                            <a href="#" class="btn btn-info" onclick="mostrarArqueoReporte()"><i
-                                    class="dripicons-document"></i> Arqueo General</a>
+                            <button type="button" class="btn btn-info" onclick="mostrarArqueoReporte()"><i
+                                    class="dripicons-document"></i> Arqueo General</button>
                         </div>
                     @endif
                     @if (in_array('lv_arqueogral_categ', $all_permission))
-                        <div class="col-md-2">
+                        <div class="col-md-2 d-none">
                             <label> &nbsp;</label>
-                            <a href="#" class="btn btn-info" onclick="mostrarArqueoCategReporte()"><i
-                                    class="dripicons-document"></i> Arqueo General Categoria</a>
+                            <button type="button" class="btn btn-info" onclick="mostrarArqueoCategReporte()"><i
+                                    class="dripicons-document"></i> Arqueo General Categoria</button>
                         </div>
                     @endif
                     @if (in_array('lv_reportespdf_excel', $all_permission))
                         <div class="col-md-2" style="margin-top: 2rem !important;">
                             <label> &nbsp;</label>
-                            <a href="#" class="btn btn-info" onclick="mostrarReporte()"><i
-                                    class="dripicons-document"></i> Reportes</a>
+                            <button type="button" class="btn btn-info" onclick="mostrarReporte()"><i
+                                    class="dripicons-document"></i> Reportes</button>
                         </div>
                     @endif
                     
@@ -610,7 +610,6 @@
 
         <div id="reportes-modal" tabindex="-1" role="dialog" aria-labelledby="exampleModalLabel" aria-hidden="true"
             class="modal fade text-left">
-            @include('layout.partials.spinner-ajax')
             <div class="modal-dialog modal-lg" style="max-width: 70%">
                 <div class="modal-content">
                     <div class="modal-header">
