@@ -4489,7 +4489,7 @@
             unblockAmounts();
 
             // Si la lista de pagos quedó vacía, inicializar con el método seleccionado o Efectivo
-            if ($("#html_montos_metodos_de_pago").children().length === 0 && !window.pagoMultipleActivo) {
+            if ($("#html_montos_metodos_de_pago").children().length === 0 && !window.pagoMultipleActivo && !$('#MP_giftCard').is(':visible')) {
                 var selectedId = $('select[name="paid_by_id_select"]').val() || 1;
                 $('select[name="paid_by_id_select"]').val(selectedId).trigger('change');
             }

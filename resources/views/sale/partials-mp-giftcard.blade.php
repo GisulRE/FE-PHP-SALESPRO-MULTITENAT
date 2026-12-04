@@ -65,17 +65,43 @@
         var id_c = $("#customer_id").val();
         if (!id_c) return;
         $.ajax({
-            url: 'sales/get_gift_card/' + id_c,
+            url: '{{ url("sales/get_gift_card") }}/' + id_c,
             type: "GET",
             dataType: "json",
             success: function(data) {
-                $('#add-payment select[name="tarjeta_regalo_hidden"]').empty();
-                $.each(data, function(index) {
-                    gift_card_amount[data[index]['id']] = data[index]['amount'];
-                    gift_card_expense[data[index]['id']] = data[index]['expense'];
-                    $('#add-payment select[name="tarjeta_regalo_hidden"]').append('<option value="' + data[index]['id'] + '">' + data[index]['card_no'] + '</option>');
-                });
-                $('.selectpicker').selectpicker('refresh');
+                var $gcSelect = $('#add-payment select[name="tarjeta_regalo_hidden"]');
+                $gcSelect.empty();
+                if (Array.isArray(data) && data.length > 0) {
+                    $.each(data, function(index, item) {
+                        var amt = parseFloat(item.amount) || 0;
+                        var exp = parseFloat(item.expense) || 0;
+                        var saldo = Math.max(0, amt - exp);
+                        gift_card_amount[item.id] = amt;
+                        gift_card_expense[item.id] = exp;
+                        $gcSelect.append('<option value="' + item.id + '">' + item.card_no + ' (Saldo: ' + saldo.toFixed(2) + ')</option>');
+                    });
+                    if (data.length === 1) {
+                        var onlyCard = data[0];
+                        var onlySaldo = Math.max(0, (parseFloat(onlyCard.amount) || 0) - (parseFloat(onlyCard.expense) || 0));
+                        $gcSelect.val(onlyCard.id);
+                        $('#add-payment input[name="tarjeta_regalo_hidden_id"]').val(onlyCard.id);
+                        $('#add-payment input[name="saldo_gift_card"]').val(onlySaldo.toFixed(2));
+                        var montoActualGc = parseFloat($('#montoGiftCardInput').val()) || 0;
+                        if (montoActualGc > onlySaldo) {
+                            montoActualGc = onlySaldo;
+                            $('#montoGiftCardInput').val(montoActualGc.toFixed(2));
+                            $('#add-payment input[name="balance_gift_card"]').val(montoActualGc.toFixed(2));
+                        }
+                        $('.badge-credito').text('Crédito: ' + onlySaldo.toFixed(2));
+                        $('.badge-debito').text('Débito: ' + montoActualGc.toFixed(2));
+                        $('.badge-saldo-total').text('Saldo total: ' + Math.max(0, onlySaldo - montoActualGc).toFixed(2));
+                        $('.datos_visual_giftcard').show();
+                    }
+                }
+                $gcSelect.selectpicker('refresh');
+                if (typeof ValidacionMetodoPago === 'function') {
+                    ValidacionMetodoPago();
+                }
             }
         });
     }
