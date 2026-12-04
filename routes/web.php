@@ -353,6 +353,7 @@ Route::group(['middleware' => ['auth', 'active']], function () {
 	Route::post('sales/pagar_factura', 'SaleController@paymentFactura')->name('sales.pagar-factura');
 	Route::post('sales/revertir_pago_factura', 'SaleController@revertirPaymentFactura')->name('sales.revertirpago-factura');
 	Route::post('sales/revertir_anulacion_factura', 'SaleController@revertirAnulacionFactura')->name('sales.revertir-anulacion-factura');
+	Route::post('sales/estado_factura_siat', 'SaleController@consultarEstadoFacturaSiat')->name('sales.estado-factura-siat');
 	Route::get('sales/factura/{cuf}', 'SaleController@getFacturaCufd')->name('sales.factura');
 	Route::post('sales/reporte_cobranza', 'SaleController@reporteCobranza')->name('sales.reporte.cobranza');
 	Route::post('sales/reporte_revertido', 'SaleController@reporteRevertidos')->name('sales.reporte.revertido');
@@ -475,6 +476,8 @@ Route::group(['middleware' => ['auth', 'active']], function () {
 	Route::post('report/profit_loss', 'ReportController@profitLoss')->name('report.profitLoss');
 	Route::post('report/product_report', 'ReportController@productReport')->name('report.product');
 	Route::get('report/product_detail_report', 'ReportController@reportProducts')->name('report.productdetail');
+	Route::post('report/product_detail_report', 'ReportController@reportProducts');
+	Route::post('report/recalculate_product_costs', 'ReportController@recalculateProductCosts')->name('report.recalculateCosts');
 	Route::post('report/purchase', 'ReportController@purchaseReport')->name('report.purchase');
 	Route::post('report/sale_report', 'ReportController@saleReport')->name('report.sale');
 	Route::post('report/payment_report_by_date', 'ReportController@paymentReportByDate')->name('report.paymentByDate');

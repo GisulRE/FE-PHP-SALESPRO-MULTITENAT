@@ -758,6 +758,70 @@
                 </div>
             </div>
         </div>
+        <div id="estado-factura-siat-modal" tabindex="-1" role="dialog" aria-labelledby="estadoFacturaSiatLabel"
+            aria-hidden="true" class="modal fade text-left">
+            <div class="modal-dialog modal-lg">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 id="estadoFacturaSiatLabel" class="modal-title"><i class="fa fa-search"></i> Estado de Factura en SIAT</h5>
+                        <button type="button" data-dismiss="modal" aria-label="Close" class="close">
+                            <span aria-hidden="true"><i class="dripicons-cross"></i></span>
+                        </button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="card mb-3">
+                            <div class="card-header bg-light">
+                                <h6 class="mb-0"><i class="fa fa-file-text-o"></i> Datos de la Factura</h6>
+                            </div>
+                            <div class="card-body">
+                                <div class="row">
+                                    <div class="col-md-6">
+                                        <p class="mb-1"><strong>N° Factura:</strong> <span id="siat-estado-nro">-</span></p>
+                                        <p class="mb-1"><strong>Cliente:</strong> <span id="siat-estado-cliente">-</span></p>
+                                        <p class="mb-1"><strong>NIT/CI:</strong> <span id="siat-estado-nit">-</span></p>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <p class="mb-1"><strong>Fecha:</strong> <span id="siat-estado-fecha">-</span></p>
+                                        <p class="mb-1"><strong>Total:</strong> <span id="siat-estado-total">-</span></p>
+                                        <p class="mb-1"><strong>Estado Local (BD):</strong> <span id="siat-estado-local">-</span></p>
+                                    </div>
+                                </div>
+                                <hr class="my-2">
+                                <p class="mb-0" style="word-break: break-all;"><strong>CUF:</strong> <small id="siat-estado-cuf" class="text-muted">-</small></p>
+                            </div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header bg-light d-flex justify-content-between align-items-center">
+                                <h6 class="mb-0"><i class="fa fa-cloud"></i> Respuesta en Línea del SIAT</h6>
+                                <span id="siat-estado-badge" class="badge badge-secondary">-</span>
+                            </div>
+                            <div class="card-body">
+                                <div class="row">
+                                    <div class="col-md-4">
+                                        <p class="mb-1"><strong>Código Estado:</strong> <span id="siat-estado-codigo">-</span></p>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <p class="mb-1"><strong>Descripción:</strong> <span id="siat-estado-descripcion">-</span></p>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <p class="mb-1"><strong>Transacción:</strong> <span id="siat-estado-transaccion">-</span></p>
+                                    </div>
+                                </div>
+                                <p class="mb-1 mt-2" style="word-break: break-all;"><strong>Código Recepción:</strong> <span id="siat-estado-recepcion">-</span></p>
+                                <div id="siat-estado-mensajes-wrap" class="mt-3" style="display:none;">
+                                    <strong>Mensajes de Recepción SIAT:</strong>
+                                    <ul id="siat-estado-mensajes" class="mb-0 mt-1 pl-3 text-danger"></ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-dismiss="modal">{{ __('file.Close') }}</button>
+                    </div>
+                </div>
+            </div>
+        </div>
     </section>
 
     @include('siat.modal_nota_credito_debito')
@@ -1451,6 +1515,100 @@
 
         $(document).on("click", "table tbody .anular-factura-modal", function(event) {
             abrirModalAnulacion($(this), 'anular');
+        });
+
+        $(document).on("click", "table tbody .consultar-estado-factura-btn", function(event) {
+            var $btn = $(this);
+            var cuf = String($btn.data('id') || '').trim();
+            var puntoVenta = $btn.data('ptoventa');
+            var sucursal = $btn.data('sucursal');
+            var $tr = $btn.closest('tr');
+            var rowData = null;
+
+            try {
+                rowData = $('#facturas_modal').DataTable().row($tr).data();
+            } catch (e) {
+                rowData = null;
+            }
+
+            var cells = $tr.find('td');
+            var nroFactura = (rowData && rowData.numeroFactura ? rowData.numeroFactura : (cells.length ? $(cells[0]).text().trim() : '')) || '-';
+            var nit = (rowData && rowData.numeroDocumento ? rowData.numeroDocumento : (cells.length > 2 ? $(cells[2]).text().trim() : '')) || '-';
+            var razonSocial = (rowData && rowData.nombreRazonSocial ? rowData.nombreRazonSocial : (cells.length > 3 ? $(cells[3]).text().trim() : '')) || '-';
+            if (typeof razonSocial === 'string' && razonSocial.indexOf('|') !== -1) {
+                razonSocial = razonSocial.split('|')[0].trim();
+            }
+            var montoTotal = (rowData && rowData.montoTotal ? rowData.montoTotal : (cells.length > 6 ? $(cells[6]).text().trim() : '')) || '-';
+            var fechaEmision = (rowData && rowData.fechaEmision ? rowData.fechaEmision : (cells.length > 7 ? $(cells[7]).text().trim() : '')) || '-';
+
+            $('#siat-estado-nro').text(nroFactura);
+            $('#siat-estado-cliente').text(razonSocial || '-');
+            $('#siat-estado-nit').text(nit || '-');
+            $('#siat-estado-fecha').text(fechaEmision || '-');
+            $('#siat-estado-total').text('Bs. ' + montoTotal);
+            $('#siat-estado-cuf').text(cuf || '-');
+            $('#siat-estado-local').text('-');
+            $('#siat-estado-codigo').text('-');
+            $('#siat-estado-descripcion').text('-');
+            $('#siat-estado-transaccion').text('-');
+            $('#siat-estado-recepcion').text('-');
+            $('#siat-estado-badge').attr('class', 'badge badge-secondary').text('Consultando...');
+            $('#siat-estado-mensajes-wrap').hide();
+            $('#siat-estado-mensajes').empty();
+
+            $("#spinner-div").show();
+            $.ajax({
+                url: "{{ route('sales.estado-factura-siat') }}",
+                type: "POST",
+                data: {
+                    cuf: cuf,
+                    punto_venta_id: puntoVenta,
+                    sucursal_id: sucursal,
+                    _token: '{{ csrf_token() }}'
+                },
+                success: function(data) {
+                    $("#spinner-div").hide();
+                    if (!data || !data.estado) {
+                        swal('Mensaje Error', (data && data.mensaje) ? data.mensaje : 'No se pudo consultar el estado en SIAT.', 'error');
+                        return;
+                    }
+
+                    var codigoEstado = data.codigo_estado !== null && data.codigo_estado !== undefined ? String(data.codigo_estado) : '-';
+                    var desc = String(data.codigo_descripcion || '-');
+                    var descUpper = desc.toUpperCase();
+                    var badgeClass = 'badge badge-info';
+                    if (codigoEstado === '690' || descUpper === 'VALIDA') {
+                        badgeClass = 'badge badge-success';
+                    } else if (codigoEstado === '691' || descUpper === 'ANULADA' || descUpper.indexOf('RECHAZ') !== -1) {
+                        badgeClass = 'badge badge-danger';
+                    } else if (descUpper.indexOf('OBSERV') !== -1 || descUpper.indexOf('PEND') !== -1) {
+                        badgeClass = 'badge badge-warning';
+                    }
+
+                    $('#siat-estado-badge').attr('class', badgeClass).text(codigoEstado + ' - ' + desc);
+                    $('#siat-estado-codigo').text(codigoEstado);
+                    $('#siat-estado-descripcion').text(desc);
+                    $('#siat-estado-transaccion').text(data.istransaccion ? 'Exitosa (true)' : 'No confirmada (false)');
+                    $('#siat-estado-recepcion').text(data.codigo_recepcion || '-');
+                    $('#siat-estado-local').text(data.estado_local || 'Sin registro local');
+
+                    if (Array.isArray(data.mensajes_recepcion) && data.mensajes_recepcion.length > 0) {
+                        data.mensajes_recepcion.forEach(function(m) {
+                            var txt = typeof m === 'object' && m !== null
+                                ? ((m.codigo ? '[' + m.codigo + '] ' : '') + (m.descripcion || JSON.stringify(m)))
+                                : String(m);
+                            $('#siat-estado-mensajes').append($('<li>').text(txt));
+                        });
+                        $('#siat-estado-mensajes-wrap').show();
+                    }
+
+                    $('#estado-factura-siat-modal').modal('show');
+                },
+                error: function(request) {
+                    $("#spinner-div").hide();
+                    swal("Error", "Error al consultar el estado en SIAT: " + request.responseText, "error");
+                }
+            });
         });
 
         $(document).on("click", "table tbody .revertir-anulacion-factura-modal", function(event) {

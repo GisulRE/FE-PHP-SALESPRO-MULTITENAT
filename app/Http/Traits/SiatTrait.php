@@ -2503,6 +2503,113 @@ Descripción: " . $data_response['descripcion'];
             $context
         );
     }
+
+    /**
+     * Consulta el estado vigente de una factura gestionada directamente en el servicio SIAT.
+     */
+    public function consultarEstadoFacturaGestionada($cuf, $codigoPuntoVenta, $sucursal, array $context = [])
+    {
+        $companyId = $context['company_id'] ?? (Auth::check() ? Auth::user()->company_id : null);
+
+        $posSettingQuery = PosSetting::query();
+        if ($companyId !== null) {
+            $posSettingQuery = PosSetting::withoutGlobalScope('company')->where('company_id', $companyId);
+        }
+        $posSetting = $posSettingQuery->latest()->first();
+
+        if (!$posSetting) {
+            return [
+                'estado'  => false,
+                'mensaje' => 'No se encontró configuración POS/SIAT para la empresa activa.',
+            ];
+        }
+
+        if (empty(Session::get('token_siat')) && method_exists($this, 'getToken')) {
+            try {
+                $this->getToken();
+            } catch (\Throwable $e) {
+                Log::warning('consultarEstadoFacturaGestionada - No se pudo renovar token SIAT: ' . $e->getMessage());
+            }
+        }
+
+        $bearer = 'Bearer ' . Session::get('token_siat');
+        $host = rtrim((string) $posSetting->url_operaciones, '/');
+        $url = $host . '/factura.venta/estado.factura.gestionada';
+
+        $body = [
+            'codigoPuntoVenta' => (int) $codigoPuntoVenta,
+            'cuf'              => (string) $cuf,
+            'nit'              => (int) $posSetting->nit_emisor,
+            'sucursal'         => (int) $sucursal,
+        ];
+
+        Log::info('consultarEstadoFacturaGestionada - URL => ' . $url);
+        Log::info('consultarEstadoFacturaGestionada - Body => ' . json_encode($body, JSON_UNESCAPED_UNICODE));
+
+        try {
+            $response = Http::timeout(25)->withHeaders([
+                'Authorization' => $bearer,
+            ])->post($url, $body);
+
+            $httpStatus = $response->status();
+            Log::info('consultarEstadoFacturaGestionada - HTTP Status => ' . $httpStatus);
+            Log::info('consultarEstadoFacturaGestionada - Response => ' . $response->body());
+        } catch (\Exception $e) {
+            Log::error('consultarEstadoFacturaGestionada - Error de conexión: ' . $e->getMessage());
+            return [
+                'estado'  => false,
+                'mensaje' => 'Error de conexión con el servicio SIAT: ' . $e->getMessage(),
+            ];
+        }
+
+        $localRecordQuery = $companyId !== null
+            ? CustomerSale::withoutGlobalScope('company')->where('company_id', $companyId)
+            : CustomerSale::query();
+        $localRecord = $localRecordQuery->where('cuf', (string) $cuf)->orderBy('id', 'desc')->first(['id', 'nro_factura', 'estado_factura', 'codigo_recepcion']);
+
+        if ($response->successful()) {
+            $data = $response->json();
+            $codigoEstado = $data['codigo_estado'] ?? $data['codigoEstado'] ?? null;
+            $codigoDesc = $data['codigo_descripcion'] ?? $data['codigoDescripcion'] ?? 'SIN DESCRIPCIÓN';
+            $codigoRecepcion = $data['codigo_recepcion'] ?? $data['codigoRecepcion'] ?? null;
+            $isTransaccion = (bool) ($data['istransaccion'] ?? $data['transaccion'] ?? false);
+            $mensajes = $data['mensajes_recepcion'] ?? $data['mensajesRecepcion'] ?? [];
+
+            return [
+                'estado'             => true,
+                'codigo_estado'      => $codigoEstado,
+                'codigo_descripcion' => $codigoDesc,
+                'codigo_recepcion'   => $codigoRecepcion,
+                'istransaccion'      => $isTransaccion,
+                'mensajes_recepcion' => is_array($mensajes) ? $mensajes : [],
+                'estado_local'       => $localRecord ? $localRecord->estado_factura : null,
+                'nro_factura_local'  => $localRecord ? $localRecord->nro_factura : null,
+                'mensaje'            => 'Estado SIAT: ' . ($codigoEstado ?? '-') . ' - ' . $codigoDesc,
+            ];
+        }
+
+        $httpStatus = $response->status();
+        $error = $response->json();
+        $tituloError = $error['status'] ?? $httpStatus;
+
+        if ($tituloError == 500) {
+            $msj = 'Error interno del servidor SIAT (500).';
+        } elseif ($tituloError == 400) {
+            $msgItem = $error['mensajesRecepcion'][0] ?? $error['mensajes_recepcion'][0] ?? null;
+            if (is_array($msgItem)) {
+                $msj = 'Código: ' . ($msgItem['codigo'] ?? 'N/A') . ' - ' . ($msgItem['descripcion'] ?? 'Error desconocido');
+            } else {
+                $msj = $error['title'] ?? $error['mensaje'] ?? 'Error en solicitud al SIAT (400).';
+            }
+        } else {
+            $msj = $error['title'] ?? ('Error al consultar estado de factura (HTTP ' . $httpStatus . ').');
+        }
+
+        return [
+            'estado'  => false,
+            'mensaje' => $msj,
+        ];
+    }
     // funcion para reenviar solo una venta facturada
     public function reenviarFactura($cuf, $correo, $telefono)
     {

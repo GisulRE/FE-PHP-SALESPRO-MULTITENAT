@@ -5431,6 +5431,41 @@ class SaleController extends Controller
     }
 
     /**
+     * Consulta el estado de una factura en el servicio SIAT para el tenant activo.
+     */
+    public function consultarEstadoFacturaSiat(Request $request)
+    {
+        $cuf = trim((string) ($request->input('cuf') ?? ''));
+        $cuf = preg_replace('/\s+/', '', $cuf);
+        $codigoPuntoVenta = $request->input('punto_venta_id') ?? $request->input('codigoPuntoVenta');
+        $sucursal = $request->input('sucursal_id') ?? $request->input('sucursal');
+
+        if (
+            $cuf === ''
+            || $codigoPuntoVenta === null
+            || trim((string) $codigoPuntoVenta) === ''
+            || $sucursal === null
+            || trim((string) $sucursal) === ''
+        ) {
+            return response()->json([
+                'estado'  => false,
+                'mensaje' => 'Datos incompletos para consultar el estado de la factura en SIAT.',
+            ]);
+        }
+
+        $companyId = Auth::check() ? Auth::user()->company_id : null;
+
+        $respuesta = $this->consultarEstadoFacturaGestionada(
+            $cuf,
+            $codigoPuntoVenta,
+            $sucursal,
+            ['company_id' => $companyId]
+        );
+
+        return response()->json($respuesta);
+    }
+
+    /**
      * Identifica facturas que tienen al menos una Nota de Crédito-Débito vigente asociada en el tenant activo.
      * Retorna un mapa indexado por el CUF de la factura original: [cuf => ['count' => int, 'nro_notas' => array]].
      */
@@ -6514,6 +6549,9 @@ class SaleController extends Controller
                 }
                 if (!$esNoOperable && ($list_facturas[$i]['codigoDocumentoSector'] ?? 1) != 24) {
                     $op['options'] .= '<button type="button" class="emitir-nota-credito-debito-btn btn btn-dark" style="background-color: #6f42c1; border-color: #6f42c1; color: white;" data-id = "' . $list_facturas[$i]['cuf'] . '" title="Emitir Nota de Crédito/Débito SIAT"><i class="fa fa-undo"></i></button>';
+                }
+                if ($cufActual !== '') {
+                    $op['options'] .= '<button type="button" class="consultar-estado-factura-btn btn btn-secondary" style="background-color: #343a40; border-color: #343a40; color: white;" data-id = "' . $cufActual . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" title="Consultar Estado en SIAT"><i class="fa fa-search"></i></button>';
                 }
                 $op['options'] .= '<button type="button" class="reenviar-factura-modal btn btn-success" data-id = "' . $list_facturas[$i]['cuf'] . '" data-toggle="modal" data-target="#reenviar-factura-modal" title="Reenviar Factura"><i class="fa fa-whatsapp"></i></button>';
 
