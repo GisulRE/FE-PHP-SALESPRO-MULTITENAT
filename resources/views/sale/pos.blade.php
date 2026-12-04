@@ -4321,7 +4321,7 @@
 
         $("#credit-card-btn").on("click", function(e) {
             if (!prepararModalPago(e)) return false;
-            $("#number_card").prop("required", true);
+            $("#number_card").prop("disabled", false).prop("required", true);
             if (bandera_siat == 1)
                 $('select[name="paid_by_id_select"]').val(2);
             else
@@ -5899,6 +5899,7 @@
         function creditCard() {
             // const customerId = $('#customer_id').val();
             $("#MP_tarjeta").show();
+            $("#number_card").prop("disabled", false).prop("required", true);
         }
 
         function deposits() {
@@ -7844,10 +7845,10 @@
         }
     });
     </script>
-    <script type="text/javascript" src="/public/sale/mp/metodos_pagos.js"></script>
+    <script type="text/javascript" src="/public/sale/mp/metodos_pagos.js?v={{ @filemtime(public_path('sale/mp/metodos_pagos.js')) ?: time() }}"></script>
     <script type="text/javascript">
         if (typeof MPefectivo === 'undefined') {
-            document.write('<script type="text/javascript" src="{{ asset("sale/mp/metodos_pagos.js") }}"><\/script>');
+            document.write('<script type="text/javascript" src="{{ asset("sale/mp/metodos_pagos.js") }}?v={{ @filemtime(public_path("sale/mp/metodos_pagos.js")) ?: time() }}"><\/script>');
         }
     </script>
     <div id="imprimir-factura-modal" tabindex="-1" role="dialog" aria-labelledby="exampleModalLabel"
