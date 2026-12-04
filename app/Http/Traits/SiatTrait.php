@@ -2223,6 +2223,283 @@ Descripción: " . $data_response['descripcion'];
         }
         return $respuesta;
     }
+
+    /**
+     * Resuelve credenciales y contexto multitenant del tenant activo para revertir anulación en SIAT.
+     */
+    protected function resolverContextoReversionAnulacion($cuf, $codigoPuntoVenta, $sucursal, array $context = [])
+    {
+        $companyId = $context['company_id'] ?? (Auth::check() ? Auth::user()->company_id : null);
+
+        $posSettingQuery = PosSetting::query();
+        if ($companyId !== null) {
+            $posSettingQuery = PosSetting::withoutGlobalScope('company')->where('company_id', $companyId);
+        }
+        $posSetting = $posSettingQuery->latest()->first();
+
+        if (!$posSetting) {
+            return ['estado' => false, 'mensaje' => 'No se encontró configuración POS/SIAT para la empresa activa.'];
+        }
+
+        if (empty(Session::get('token_siat')) && method_exists($this, 'getToken')) {
+            try {
+                $this->getToken();
+            } catch (\Throwable $e) {
+                Log::warning('resolverContextoReversionAnulacion - No se pudo renovar token SIAT: ' . $e->getMessage());
+            }
+        }
+
+        $bearer = 'Bearer ' . Session::get('token_siat');
+
+        $puntoVentaQuery = SiatPuntoVenta::query();
+        if ($companyId !== null) {
+            $puntoVentaQuery = SiatPuntoVenta::withoutGlobalScope('company')->where('company_id', $companyId);
+        }
+        $puntoVenta = $puntoVentaQuery
+            ->where('sucursal', (int) $sucursal)
+            ->where('codigo_punto_venta', (int) $codigoPuntoVenta)
+            ->first();
+
+        if ($puntoVenta && method_exists($this, 'asegurarCufdVigente')) {
+            try {
+                $this->asegurarCufdVigente($puntoVenta);
+            } catch (\Throwable $e) {
+                Log::warning('resolverContextoReversionAnulacion - No se pudo asegurar CUFD vigente: ' . $e->getMessage());
+            }
+        }
+
+        $cufdQuery = SiatCufd::query();
+        if ($companyId !== null) {
+            $cufdQuery = SiatCufd::withoutGlobalScope('company')->where('company_id', $companyId);
+        }
+        $cufdActivo = $cufdQuery
+            ->where('sucursal', (int) $sucursal)
+            ->where('codigo_punto_venta', (int) $codigoPuntoVenta)
+            ->where('estado', true)
+            ->orderBy('fecha_registro', 'desc')
+            ->first();
+
+        $factura = $context['factura_data'] ?? $this->getFacturaData((string) $cuf);
+
+        $cuis = (is_array($factura) ? ($factura['cuis'] ?? $factura['codigoCuis'] ?? null) : null)
+            ?? optional($puntoVenta)->codigo_cuis;
+        $cufd = (is_array($factura) ? ($factura['cufd'] ?? $factura['codigoCufd'] ?? null) : null)
+            ?? optional($cufdActivo)->codigo_cufd;
+        $codigoControl = optional($cufdActivo)->codigo_control
+            ?? (is_array($factura) ? ($factura['codigoControl'] ?? null) : null);
+
+        return [
+            'estado'        => true,
+            'company_id'    => $companyId,
+            'pos_setting'   => $posSetting,
+            'bearer'        => $bearer,
+            'factura'       => is_array($factura) ? $factura : null,
+            'cuis'          => $cuis,
+            'cufd'          => $cufd,
+            'codigoControl' => $codigoControl,
+        ];
+    }
+
+    /**
+     * Busca el registro local anulado en customer_sales respetando el tenant activo.
+     */
+    public function buscarRegistroAnuladoParaReversion($cuf, $codigoDocumentoSector, $sucursal, $codigoPuntoVenta, $factura = null, array $context = [])
+    {
+        $companyId = $context['company_id'] ?? (Auth::check() ? Auth::user()->company_id : null);
+
+        $baseQuery = function () use ($companyId) {
+            if ($companyId !== null) {
+                return CustomerSale::withoutGlobalScope('company')->where('company_id', $companyId);
+            }
+            return CustomerSale::query();
+        };
+
+        $registro = $baseQuery()
+            ->where('cuf', (string) $cuf)
+            ->orderBy('id', 'desc')
+            ->first();
+
+        if ($registro) {
+            return $registro;
+        }
+
+        $nroFactura = (is_array($factura) ? ($factura['numeroFactura'] ?? null) : null)
+            ?? ($context['factura_numero'] ?? null);
+        $valorDocumento = (is_array($factura) ? ($factura['numeroDocumento'] ?? null) : null)
+            ?? ($context['factura_nit'] ?? null);
+
+        $query = $baseQuery()
+            ->where('estado_factura', 'ANULADO')
+            ->where('sucursal', (int) $sucursal)
+            ->where('codigo_punto_venta', (int) $codigoPuntoVenta);
+
+        if ($codigoDocumentoSector !== null && $codigoDocumentoSector !== '') {
+            $query->where('codigo_documento_sector', (int) $codigoDocumentoSector);
+        }
+
+        if ($nroFactura !== null && trim((string) $nroFactura) !== '') {
+            $nroStr = trim((string) $nroFactura);
+            $query->where(function ($q) use ($nroStr) {
+                $q->where('nro_factura', $nroStr)
+                  ->orWhere('nro_factura_manual', $nroStr);
+            });
+        }
+
+        if ($valorDocumento !== null && trim((string) $valorDocumento) !== '') {
+            $query->where('valor_documento', trim((string) $valorDocumento));
+        }
+
+        return $query->orderBy('id', 'desc')->first();
+    }
+
+    /**
+     * Ejecuta la llamada HTTP de reversión de anulación y actualiza el registro local en customer_sales.
+     */
+    protected function ejecutarReversionAnulacionSiat($endpointPath, array $body, $cuf, $codigoDocumentoSector, $sucursal, $codigoPuntoVenta, array $ctx, array $context = [])
+    {
+        $host = rtrim((string) $ctx['pos_setting']->url_operaciones, '/');
+        $url = $host . $endpointPath;
+
+        Log::info("revertirAnulacion - URL => " . $url);
+        Log::info("revertirAnulacion - Body => " . json_encode($body, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+
+        try {
+            $response = Http::withHeaders([
+                'Authorization' => $ctx['bearer'],
+            ])->post($url, $body);
+
+            $httpStatus = $response->status();
+            Log::info("revertirAnulacion - HTTP Status => " . $httpStatus);
+            Log::info("revertirAnulacion - Response => " . $response->body());
+        } catch (\Exception $e) {
+            Log::error("revertirAnulacion - ERROR DE CONEXIÓN CON SERVIDOR SIAT: " . $e->getMessage());
+            return ['mensaje' => 'Error de conexión: ' . $e->getMessage(), 'estado' => false];
+        }
+
+        if ($response->successful()) {
+            $dataResponse = $response->json();
+
+            $registro = $this->buscarRegistroAnuladoParaReversion(
+                $cuf,
+                $codigoDocumentoSector,
+                $sucursal,
+                $codigoPuntoVenta,
+                $ctx['factura'],
+                $context
+            );
+
+            if (!$registro) {
+                Log::warning("revertirAnulacion - SIAT OK pero sin registro local en customer_sales", [
+                    'company_id' => $ctx['company_id'],
+                    'cuf' => $cuf,
+                    'sucursal' => $sucursal,
+                    'punto_venta' => $codigoPuntoVenta,
+                ]);
+                return [
+                    'estado'  => false,
+                    'mensaje' => 'No existe registro local para revertir la anulación (no se creó ningún registro nuevo)',
+                ];
+            }
+
+            $registro->estado_factura = 'VIGENTE';
+            $registro->cuf = (string) $cuf;
+            if (!empty($ctx['cufd'])) {
+                $registro->codigo_cufd = $ctx['cufd'];
+            }
+            $registro->save();
+
+            $nroMsj = $registro->nro_factura ?? $registro->nro_factura_manual ?? ($ctx['factura']['numeroFactura'] ?? 'N/A');
+            $codigoEstado = $dataResponse['codigo_estado'] ?? $dataResponse['codigoEstado'] ?? 'OK';
+            $codigoDesc = $dataResponse['codigo_descripcion'] ?? $dataResponse['codigoDescripcion'] ?? 'Reversión de anulación procesada correctamente';
+
+            return [
+                'estado'  => true,
+                'mensaje' => 'Factura Nro. ' . $nroMsj . '\n Estado: ' . $codigoEstado . ' - ' . $codigoDesc,
+            ];
+        }
+
+        $httpStatus = $response->status();
+        $error = $response->json();
+        $tituloError = $error['status'] ?? $httpStatus;
+
+        if ($tituloError == 500) {
+            $msj = 'Error interno del servidor.';
+        } elseif ($tituloError == 400) {
+            $msgItem = $error['mensajesRecepcion'][0] ?? null;
+            if (is_array($msgItem)) {
+                $msj = 'Código: ' . ($msgItem['codigo'] ?? 'N/A') . ' - ' . ($msgItem['descripcion'] ?? 'Error desconocido');
+            } else {
+                $msj = $error['title'] ?? 'Error en solicitud (400)';
+            }
+        } else {
+            $msj = $error['title'] ?? ('Error al revertir la anulación (HTTP ' . $httpStatus . ')');
+        }
+
+        Log::error("revertirAnulacion - Error HTTP {$httpStatus}: {$msj}");
+        return ['mensaje' => $msj, 'estado' => false];
+    }
+
+    public function revertirAnulacionFacturaGestionada($cuf, $motivoAnulacion, $codigoPuntoVenta, $sucursal, $context = [])
+    {
+        $ctx = $this->resolverContextoReversionAnulacion($cuf, $codigoPuntoVenta, $sucursal, $context);
+        if (!$ctx['estado']) {
+            return $ctx;
+        }
+
+        $body = [
+            'codigoControl'    => $ctx['codigoControl'],
+            'codigoPuntoVenta' => (int) $codigoPuntoVenta,
+            'cuf'              => (string) $cuf,
+            'cufd'             => $ctx['cufd'],
+            'cuis'             => $ctx['cuis'],
+            'nit'              => $ctx['pos_setting']->nit_emisor,
+            'sucursal'         => (int) $sucursal,
+        ];
+
+        $codigoDocSector = $context['codigo_documento_sector']
+            ?? (is_array($ctx['factura']) ? ($ctx['factura']['codigoDocumentoSector'] ?? null) : null);
+
+        return $this->ejecutarReversionAnulacionSiat(
+            '/factura.venta/revierte.anula.factura',
+            $body,
+            $cuf,
+            $codigoDocSector,
+            $sucursal,
+            $codigoPuntoVenta,
+            $ctx,
+            $context
+        );
+    }
+
+    public function revertirAnulacionNotaAjuste($cuf, $motivoAnulacion, $codigoPuntoVenta, $sucursal, $codigoDocumento = 24, $context = [])
+    {
+        $ctx = $this->resolverContextoReversionAnulacion($cuf, $codigoPuntoVenta, $sucursal, $context);
+        if (!$ctx['estado']) {
+            return $ctx;
+        }
+
+        $body = [
+            'codigoDocumento'  => (int) $codigoDocumento,
+            'codigoPuntoVenta' => (int) $codigoPuntoVenta,
+            'cuf'              => (string) $cuf,
+            'cufd'             => $ctx['cufd'],
+            'cuis'             => $ctx['cuis'],
+            'motivo'           => (int) ($motivoAnulacion ?: 1),
+            'nit'              => $ctx['pos_setting']->nit_emisor,
+            'sucursal'         => (int) $sucursal,
+        ];
+
+        return $this->ejecutarReversionAnulacionSiat(
+            '/documento.ajuste/revertir.anula.nota.ajuste',
+            $body,
+            $cuf,
+            $codigoDocumento,
+            $sucursal,
+            $codigoPuntoVenta,
+            $ctx,
+            $context
+        );
+    }
     // funcion para reenviar solo una venta facturada
     public function reenviarFactura($cuf, $correo, $telefono)
     {

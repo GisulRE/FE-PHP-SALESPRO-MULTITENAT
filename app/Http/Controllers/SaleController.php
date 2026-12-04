@@ -906,7 +906,7 @@ class SaleController extends Controller
                     $cost_total = 0;
                     foreach ($product_list as $key => $child_id) {
                         $child_data = Product::find($child_id);
-                        $cost_total += ($this->costoActualizadoProducto($child_data->id, null) * $qty_list[$key]);
+                        $cost_total += ($this->costoActualizadoProducto($child_data->id, null, $data['warehouse_id']) * $qty_list[$key]);
                         if ($child_data->unit_id != 0 && $child_data->type != 'digital') {
                             $child_warehouse_data = Product_Warehouse::where([
                                 ['product_id', $child_id],
@@ -940,9 +940,9 @@ class SaleController extends Controller
                 } else {
                     if ($lims_product_data->is_variant) {
                         $lims_product_variant_data = ProductVariant::select('id', 'variant_id', 'qty')->FindExactProductWithCode($id, $product_code[$i])->first();
-                        $product_sale['cost'] = $this->costoActualizadoProducto($lims_product_data->id, $lims_product_variant_data->variant_id);
+                        $product_sale['cost'] = $this->costoActualizadoProducto($lims_product_data->id, $lims_product_variant_data->variant_id, $data['warehouse_id']);
                     } else {
-                        $product_sale['cost'] = $this->costoActualizadoProducto($lims_product_data->id, null);
+                        $product_sale['cost'] = $this->costoActualizadoProducto($lims_product_data->id, null, $data['warehouse_id']);
                     }
                 }
 
@@ -1795,6 +1795,8 @@ class SaleController extends Controller
                             }
                             return redirect($print_url)->with('message', $respuesta['mensaje']);
                         } else {
+                            // Falló la generación de factura en contingencia: eliminar registro CustomerSale para que quede lista para volver a facturarse
+                            $obj_cliente->delete();
                             \DB::commit();
                             $message .= " Venta registrada como Nota de Venta (Pendiente Facturación: " . ($respuesta['mensaje'] ?? 'Error SIAT') . ")";
                             if ($is_ajax) {
@@ -1855,6 +1857,8 @@ class SaleController extends Controller
                             }
                             return redirect($print_url)->with('message', $respuesta['mensaje']);
                         } else {
+                            // Falló la generación de factura en contingencia: eliminar registro CustomerSale para que quede lista para volver a facturarse
+                            $obj_cliente->delete();
                             \DB::commit();
                             $message .= " Venta registrada como Nota de Venta (Pendiente Facturación: " . ($respuesta['mensaje'] ?? 'Error SIAT') . ")";
                             if ($is_ajax) {
@@ -5343,6 +5347,72 @@ class SaleController extends Controller
     }
 
     /**
+     * Revierte la anulación de una factura o nota de ajuste en SIAT y en customer_sales del tenant activo.
+     */
+    public function revertirAnulacionFactura(Request $request)
+    {
+        $cuf = trim((string) ($request->input('cuf_anulacion_id') ?? $request->input('cuf') ?? ''));
+        $cuf = preg_replace('/\s+/', '', $cuf);
+
+        $motivoAnulacion = $request->input('motivo_anulacion_id') ?? $request->input('codigoMotivoAnulacion');
+        $codigoPuntoVenta = $request->input('punto_venta_id') ?? $request->input('codigoPuntoVenta');
+        $sucursal = $request->input('sucursal_id') ?? $request->input('sucursal');
+        $codigoDocumento = $request->input('codigo_documento_sector') ?? $request->input('codigoDocumento');
+
+        if (
+            $cuf === ''
+            || $codigoPuntoVenta === null
+            || trim((string) $codigoPuntoVenta) === ''
+            || $sucursal === null
+            || trim((string) $sucursal) === ''
+        ) {
+            return response()->json([
+                'estado'  => false,
+                'mensaje' => 'Datos incompletos para revertir la anulación',
+            ]);
+        }
+
+        $companyId = Auth::check() ? Auth::user()->company_id : null;
+        $facturaData = null;
+
+        if ($codigoDocumento === null || trim((string) $codigoDocumento) === '') {
+            $facturaData = $this->getFacturaData($cuf);
+            if (is_array($facturaData)) {
+                $codigoDocumento = $facturaData['codigoDocumentoSector'] ?? null;
+            }
+        }
+
+        $context = [
+            'company_id'              => $companyId,
+            'codigo_documento_sector' => $codigoDocumento,
+            'factura_data'            => $facturaData,
+            'factura_numero'          => $request->input('factura_numero'),
+            'factura_nit'             => $request->input('factura_nit'),
+        ];
+
+        if ((int) $codigoDocumento === 24) {
+            $respuesta = $this->revertirAnulacionNotaAjuste(
+                $cuf,
+                $motivoAnulacion,
+                $codigoPuntoVenta,
+                $sucursal,
+                24,
+                $context
+            );
+        } else {
+            $respuesta = $this->revertirAnulacionFacturaGestionada(
+                $cuf,
+                $motivoAnulacion,
+                $codigoPuntoVenta,
+                $sucursal,
+                $context
+            );
+        }
+
+        return response()->json($respuesta);
+    }
+
+    /**
      * Obtiene la descripción del motivo de anulación desde SIAT
      */
     private function obtenerDescripcionMotivo($codigo_motivo)
@@ -6266,6 +6336,9 @@ class SaleController extends Controller
                 if ($canDelete && ($list_facturas[$i]['pago'] == null && !$esNoOperable)) {
                     $op['options'] .= '<button type="button" class="anular-factura-modal btn btn-danger" data-id = "' . $list_facturas[$i]['cuf'] . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" data-toggle="modal" data-target="#anular-factura-modal" title="Anular Factura"><i class="fa fa-trash"></i></button>';
                 }
+                if ($canDelete && strtoupper($rawEstado) === 'B') {
+                    $op['options'] .= '<button type="button" class="revertir-anulacion-factura-modal btn btn-primary" data-id = "' . $list_facturas[$i]['cuf'] . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" data-docsector = "' . ($list_facturas[$i]['codigoDocumentoSector'] ?? 1) . '" title="Revertir Anulación"><i class="fa fa-undo"></i></button>';
+                }
                 if (!$esNoOperable && ($list_facturas[$i]['codigoDocumentoSector'] ?? 1) != 24) {
                     $op['options'] .= '<button type="button" class="emitir-nota-credito-debito-btn btn btn-dark" style="background-color: #6f42c1; border-color: #6f42c1; color: white;" data-id = "' . $list_facturas[$i]['cuf'] . '" title="Emitir Nota de Crédito/Débito SIAT"><i class="fa fa-undo"></i></button>';
                 }
@@ -6530,22 +6603,9 @@ class SaleController extends Controller
         return sprintf("%02d", $centavos) . '/100';
     }
 
-    function costoActualizadoProducto($id_producto, $id_variant = null)
+    function costoActualizadoProducto($id_producto, $id_variant = null, $warehouse_id = null)
     {
-        $costo = 0;
-        if ($id_variant)
-            $item = ProductPurchase::select('id', 'purchase_id', 'net_unit_cost')->where([['status', true], ['product_id', $id_producto], ['variant_id', $id_variant]])->orderBy('id', 'desc')->first();
-        else
-            $item = ProductPurchase::select('id', 'purchase_id', 'net_unit_cost')->where([['status', true], ['product_id', $id_producto]])->orderBy('id', 'desc')->first();
-        if ($item) {
-            //Log::info("Purchase get Cost id:" . $item->purchase_id);
-            $costo = $item->net_unit_cost;
-        } else {
-            $producto = Product::select('id', 'cost')->find($id_producto);
-            //Log::info("Product get Cost id:" . $producto->id);
-            $costo = $producto->cost;
-        }
-        return $costo;
+        return \App\Services\ProductCostService::getProductCost($id_producto, $warehouse_id, $id_variant);
     }
 
     /**

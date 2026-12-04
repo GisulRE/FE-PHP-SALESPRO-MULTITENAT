@@ -1332,11 +1332,15 @@
             $('#whatsapp_phone_container_book').hide();
             $('#whatsapp_phone_book').val('');
 
+            $('#motivo_anulacion_error_book').addClass('d-none');
+
             if (esReversion) {
                 $('#btn_anulaFactura').removeClass('btn-danger').addClass('btn-primary').val('Revertir Anulación');
+                $('#motivo_anulacion_id').closest('.form-group').hide();
                 $('#send_whatsapp_book').closest('.form-group').hide();
             } else {
                 $('#btn_anulaFactura').removeClass('btn-primary').addClass('btn-danger').val('Confirmar');
+                $('#motivo_anulacion_id').closest('.form-group').show();
                 $('#send_whatsapp_book').closest('.form-group').show();
             }
         }
@@ -1420,6 +1424,11 @@
                 console.error('Error al extraer datos de la factura:', e);
                 $('#factura-info-card-book').hide();
                 window.facturaAnulacionData = {};
+            }
+
+            if (accion === 'revertir_anulacion') {
+                $('#anular-factura-modal').modal('show');
+                return;
             }
 
             cargarMotivosAnulacion(function(data) {
@@ -1522,7 +1531,7 @@
             var accionModal = $('#accion_anulacion_modal_book').val();
             var esReversionAnulacion = accionModal === 'revertir_anulacion';
 
-            if (!motivo || String(motivo).trim() === '') {
+            if (!esReversionAnulacion && (!motivo || String(motivo).trim() === '')) {
                 $('#motivo_anulacion_error_book').removeClass('d-none');
                 swal('Error', 'Debe seleccionar un motivo de anulación', 'warning');
                 return;
