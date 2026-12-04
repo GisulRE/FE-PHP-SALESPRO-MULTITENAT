@@ -1,17 +1,24 @@
-
 {{-- Caja de pago: GiftCard --}}
 <div class="col-md-12 mt-1" id="MP_giftCard">
     <input type="hidden" name="tarjeta_regalo_hidden_id">
     {{-- monto que tiene gift --}}
     <input type="hidden" name="saldo_gift_card">
     {{-- monto que pagará con la gift --}}
-    <input type="hidden" name="balance_gift_card" value="0"> 
-    <label>Tarjeta de regalo</label>
-    <select name="tarjeta_regalo_hidden" class="form-control selectpicker" class="selectpicker form-control" data-live-search="true" data-live-search-style="contains" title="Seleccionar tarjeta de regalo...">
+    <input type="hidden" name="balance_gift_card" value="0">
+    <div class="form-group mb-2" id="monto_gift_card_wrapper">
+        <label>Monto Gift Card (Bs) *</label>
+        <input type="number" id="montoGiftCardInput" name="monto_gift_card"
+            class="form-control payment-list-input" step="0.01" min="0" value="0.00"
+            oninput="syncMontoGiftCardInput()" onchange="syncMontoGiftCardInput()"
+            onclick="this.select()" onfocus="this.select()">
+        <small id="gift_card_validation_msg" class="text-danger d-none"></small>
+    </div>
+    <label>Tarjeta de regalo (Opcional)</label>
+    <select name="tarjeta_regalo_hidden" class="form-control selectpicker" data-live-search="true" data-live-search-style="contains" title="Seleccionar tarjeta de regalo...">
     </select>
     <div class="input-group-append datos_visual_giftcard">
         <div class="form-check form-check-inline">
-            <button type="button" class="btn btn-link btn-sm" onclick="editarMontoGiftCard();" ><i class="dripicons-document-edit"></i></button>
+            <button type="button" class="btn btn-link btn-sm" onclick="editarMontoGiftCard();"><i class="dripicons-document-edit"></i></button>
             <span class="badge badge-pill badge-info badge-credito"></span>
         </div>
         <div class="form-check form-check-inline">
@@ -21,51 +28,70 @@
             <span class="badge badge-pill badge-light badge-saldo-total"></span>
         </div>
     </div>
-    
 </div>
-
 
 <script>
     $("#MP_giftCard").hide();
+    $("#montoGiftCardInput").prop("disabled", true);
     $('.datos_visual_giftcard').hide();
 
-    //gift card solo para pago combinado
+    function syncMontoGiftCardInput() {
+        var val = parseFloat($('#montoGiftCardInput').val());
+        if (isNaN(val) || val < 0) {
+            val = 0;
+        }
+        $('#add-payment input[name="balance_gift_card"]').val(val.toFixed(2));
+        if (typeof ValidacionMetodoPago === 'function') {
+            ValidacionMetodoPago();
+        }
+    }
+
+    // gift card para pago único o combinado
     function giftCard() {
-        $("#MP_giftCard").show(); 
-        $('.datos_visual_giftcard').hide(); 
+        $("#MP_giftCard").show();
+        $("#montoGiftCardInput").prop("disabled", false);
+        $('.datos_visual_giftcard').hide();
+
+        var currentVal = parseFloat($('#montoGiftCardInput').val()) || 0;
+        var hasOtherInputs = $("#html_montos_metodos_de_pago").find("input.payment-list-input").not("#montoCambio").length > 0;
+        if (currentVal <= 0 && !hasOtherInputs && typeof getMontoInicialAutoFill === 'function') {
+            var autoVal = parseFloat(getMontoInicialAutoFill()) || 0;
+            if (autoVal > 0) {
+                $('#montoGiftCardInput').val(autoVal.toFixed(2));
+                $('#add-payment input[name="balance_gift_card"]').val(autoVal.toFixed(2));
+            }
+        }
+
         var id_c = $("#customer_id").val();
+        if (!id_c) return;
         $.ajax({
-            url: 'sales/get_gift_card/'+id_c,
+            url: 'sales/get_gift_card/' + id_c,
             type: "GET",
             dataType: "json",
-            success:function(data) {
+            success: function(data) {
                 $('#add-payment select[name="tarjeta_regalo_hidden"]').empty();
                 $.each(data, function(index) {
                     gift_card_amount[data[index]['id']] = data[index]['amount'];
                     gift_card_expense[data[index]['id']] = data[index]['expense'];
-                    $('#add-payment select[name="tarjeta_regalo_hidden"]').append('<option value="'+ data[index]['id'] +'">'+ data[index]['card_no'] +'</option>');
+                    $('#add-payment select[name="tarjeta_regalo_hidden"]').append('<option value="' + data[index]['id'] + '">' + data[index]['card_no'] + '</option>');
                 });
                 $('.selectpicker').selectpicker('refresh');
-                $('.selectpicker').selectpicker();
             }
         });
     }
 
     $('#add-payment select[name="tarjeta_regalo_hidden"]').on("change", function() {
-        var balance = gift_card_amount[$(this).val()] - gift_card_expense[$(this).val()];
-        // insertamos la id de la tarjeta seleccionada y guardamos el balance total.
-        $('#add-payment input[name="tarjeta_regalo_hidden_id"]').val($(this).val());
+        var cardId = $(this).val();
+        if (!cardId) return;
+        var balance = (parseFloat(gift_card_amount[cardId]) || 0) - (parseFloat(gift_card_expense[cardId]) || 0);
+        $('#add-payment input[name="tarjeta_regalo_hidden_id"]').val(cardId);
         $('#add-payment input[name="saldo_gift_card"]').val(balance);
-        
-        
-        // Se muestra un alert mensaje, de cuanto es el balance de la Gift Card 
-        if($('input[name="paid_amount"]').val() > balance){
-            title = 'La cantidad excede el saldo de la tarjeta! ';
-            mostrarSwal(balance, title, 0, balance);
-        }else{
-            monto_a_pagar = $('input[name="paid_amount"]').val();
-            title = 'Saldo de la tarjeta suficiente! ';
-            mostrarSwal(balance, title, monto_a_pagar, monto_a_pagar);
+
+        var paidAmount = parseFloat($('input[name="paid_amount"]').val()) || 0;
+        if (paidAmount > balance) {
+            mostrarSwal(balance, 'La cantidad excede el saldo de la tarjeta!', 0, balance);
+        } else {
+            mostrarSwal(balance, 'Saldo de la tarjeta suficiente!', paidAmount, paidAmount);
         }
     });
 
@@ -76,17 +102,17 @@
 
     // Alerta visual de la Tarjeta de Regalo, en pago combinado.
     function mostrarSwal(balance, title, monto_a_pagar, montoSeleccionado) {
-        var inputValue = balance
-        var setSeleccionado = montoSeleccionado
-        if (monto_a_pagar>0) {
-            inputValue = monto_a_pagar
+        var inputValue = balance;
+        var setSeleccionado = montoSeleccionado;
+        if (monto_a_pagar > 0) {
+            inputValue = monto_a_pagar;
         }
 
         Swal.fire({
             icon: 'info',
             timerProgressBar: true,
             title: title,
-            inputLabel: 'Saldo de la tarjeta de regalo: '+parseFloat(balance).toFixed(2)+  ' BS',
+            inputLabel: 'Saldo de la tarjeta de regalo: ' + parseFloat(balance).toFixed(2) + ' BS',
             input: 'number',
             inputValue: setSeleccionado,
             inputAttributes: {
@@ -95,68 +121,53 @@
                 step: 0.01
             },
             inputValidator: (value) => {
-                if (value > inputValue) {
-                    return 'La cantidad ingresada supera el saldo de la tarjeta de regalo.'
+                var numVal = parseFloat(value);
+                if (isNaN(numVal) || numVal < 0) {
+                    return 'La cantidad ingresada no tiene sentido';
                 }
-                if (value < 0) {
-                    return 'La cantidad ingresada no tiene sentido'
+                if (numVal == 0) {
+                    return 'Valor mínimo aceptado es 0.01';
                 }
-                if (value == 0) {
-                    return 'Valor mínimo aceptado es 0.01' ;
+                if (numVal > inputValue) {
+                    return 'La cantidad ingresada supera el saldo de la tarjeta de regalo.';
                 }
             },
-        }).then((result) =>{
-            if (result.isConfirmed) {   
-                var inputNumber = Swal.getInput()
-                var valorSeleccionado = inputNumber.value
-                resolverBalanceGiftCard(valorSeleccionado) 
-                
+        }).then((result) => {
+            if (result.isConfirmed) {
+                var inputNumber = Swal.getInput();
+                var valorSeleccionado = inputNumber.value;
+                resolverBalanceGiftCard(valorSeleccionado);
             }
         });
     }
 
     function resolverBalanceGiftCard(inputValue) {
-        var setBalance = parseFloat(inputValue).toFixed(2);
-        
-        //procedemos a mostrar la resta de la gift card al [Monto a Pagar] y [Monto Recibido] 
-        //para que usuario pueda ver cuando es el monto faltante para finalizar la compra
-        var totalbs = parseFloat($('input[name="paying_amount"]').val());
-        var total_balance = (setBalance + totalbs);
-        var totalus = total_balance / tc;
-        $('input[name="paying_amount"]').val(total_balance);
-        $('input[name="paying_amount_us"]').val(totalus);
+        var setBalanceNum = parseFloat(inputValue) || 0;
+        var setBalance = setBalanceNum.toFixed(2);
 
-        //mostramos datos del balance de la tarjeta
-        var gift_selected = parseFloat($('#add-payment select[name="tarjeta_regalo_hidden"]').val()).toFixed(2);
-        saldo_gift_card = parseFloat($('#add-payment input[name="saldo_gift_card"]').val()).toFixed(2);
-        saldo_total = saldo_gift_card-setBalance;
-        $('.badge-credito').text('Crédito: '+ saldo_gift_card);
-        $('.badge-debito').text('Débito: '+ setBalance); 
-        $('.badge-saldo-total').text('Saldo total: '+ saldo_total.toFixed(2)); 
+        var saldo_gift_card = parseFloat($('#add-payment input[name="saldo_gift_card"]').val()) || 0;
+        var saldo_total = saldo_gift_card - setBalanceNum;
+        $('.badge-credito').text('Crédito: ' + saldo_gift_card.toFixed(2));
+        $('.badge-debito').text('Débito: ' + setBalance);
+        $('.badge-saldo-total').text('Saldo total: ' + saldo_total.toFixed(2));
         $('.datos_visual_giftcard').show();
-        //guardamos el balance de la gift card 
+
+        $('#montoGiftCardInput').val(setBalance);
         $('#add-payment input[name="balance_gift_card"]').val(setBalance);
-        console.log("montoGifCard = "+ setBalance);
-        ValidacionMetodoPago();
+        if (typeof ValidacionMetodoPago === 'function') {
+            ValidacionMetodoPago();
+        }
     }
 
     function editarMontoGiftCard() {
-        
-        var totalbs = parseFloat($("#grand-total").text());
-        var balance = $('#add-payment input[name="saldo_gift_card"]').val();       
+        var totalbs = parseFloat($("#grand-total").text().replace(/,/g, '')) || 0;
+        var balance = parseFloat($('#add-payment input[name="saldo_gift_card"]').val()) || 0;
+        var montoSeleccionado = $('#add-payment input[name="balance_gift_card"]').val();
 
-        montoSeleccionado = (($('#add-payment input[name="balance_gift_card"]').val()));
-
-        console.log("montoGifCard preseleccionado => "+ montoSeleccionado);
-        //Se muestra un alert mensaje, de cuanto es el balance de la Gift Card 
-        if(totalbs > balance){
-            title = 'La cantidad excede el saldo de la tarjeta! ';
-            mostrarSwal(balance, title, 0, montoSeleccionado);
-        }
-        else{
-            monto_a_pagar = totalbs;
-            title = 'Saldo de la tarjeta suficiente! ';
-            mostrarSwal(balance, title, monto_a_pagar, montoSeleccionado);
+        if (totalbs > balance) {
+            mostrarSwal(balance, 'La cantidad excede el saldo de la tarjeta!', 0, montoSeleccionado);
+        } else {
+            mostrarSwal(balance, 'Saldo de la tarjeta suficiente!', totalbs, montoSeleccionado);
         }
     }
 </script>

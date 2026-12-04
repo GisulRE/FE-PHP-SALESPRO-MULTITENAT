@@ -628,6 +628,17 @@
         console.log('El código de documento sector es => ' + estadoTipoFactura);
         $("input[name='bandera_codigo_documento_sector_hidden']").val(estadoTipoFactura);
 
+        if (typeof window.isSectorRestrictedForGiftCard === 'function'
+            && window.isSectorRestrictedForGiftCard(estadoTipoFactura)
+            && typeof window.isGiftCardMethodSelected === 'function'
+            && window.isGiftCardMethodSelected()) {
+            Swal.fire(
+                'Método no permitido',
+                'El pago con Gift Card no está habilitado para este documento sector. Por favor seleccione otro método de pago en el paso anterior.',
+                'warning'
+            );
+        }
+
         if (estadoTipoFactura == 1) {
             console.log('Tipo de Venta Factura Compra-Venta');
             $('#glosa_tipo_factura').hide();

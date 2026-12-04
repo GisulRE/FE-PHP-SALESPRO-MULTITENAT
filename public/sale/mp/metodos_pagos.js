@@ -1,6 +1,45 @@
 // onkeyup="this.value=this.value.replace(/[^0-9]/g,'');"
 window.pagoMultipleActivo = false;
 
+function isGiftCardMethodSelected() {
+	if (window.pagoMultipleActivo) {
+		return obtenerMetodosMultiplesSeleccionados().some((m) =>
+			String(m.descripcion || "").toUpperCase().includes("GIFT") || String(m.value) === "27"
+		);
+	}
+	const $sel = $('select[name="paid_by_id_select"] option:selected');
+	const desc = String($sel.data("descripcion") || $sel.text() || "").toUpperCase();
+	const val = String($('select[name="paid_by_id_select"]').val() || "");
+	return desc.includes("GIFT") || val === "27";
+}
+
+function isCardMethodSelected() {
+	if (window.pagoMultipleActivo) {
+		return obtenerMetodosMultiplesSeleccionados().some((m) => {
+			const d = String(m.descripcion || "").toUpperCase();
+			return d.includes("TARJETA") || d.includes("CARD") || String(m.value) === "2";
+		});
+	}
+	const $sel = $('select[name="paid_by_id_select"] option:selected');
+	const desc = String($sel.data("descripcion") || $sel.text() || "").toUpperCase();
+	const val = String($('select[name="paid_by_id_select"]').val() || "");
+	return desc.includes("TARJETA") || desc.includes("CARD") || val === "2" || val === "4";
+}
+
+function maskCardNumber(raw) {
+	const digits = String(raw || "").replace(/\D/g, "");
+	if (digits.length >= 13 && digits.length <= 16) {
+		return digits.slice(0, 4) + "0".repeat(digits.length - 8) + digits.slice(-4);
+	}
+	return digits;
+}
+
+function isSectorRestrictedForGiftCard(sector) {
+	const code = parseInt(sector, 10);
+	// 2: Alquileres, 3/38: Hidrocarburos, 13: Servicios Básicos, 40: GNV
+	return [2, 3, 13, 38, 40].includes(code);
+}
+
 $(document).on("change", 'select[name="paid_by_id_select"]', function () {
 	if (window.pagoMultipleActivo) {
 		return;
@@ -13,9 +52,6 @@ $(document).on("change", 'select[name="paid_by_id_select"]', function () {
 	$(".payment-form").off("submit");
 	if (typeof checkStatusIntervalId !== "undefined" && checkStatusIntervalId) clearInterval(checkStatusIntervalId);
 	if (typeof timerIntervalId !== "undefined" && timerIntervalId) clearInterval(timerIntervalId);
-	if (id == 27 && typeof giftCard === "function") {
-		giftCard();
-	}
 	if (id == 2 && typeof creditCard === "function") {
 		creditCard();
 	}
@@ -40,7 +76,6 @@ function metodosPago(dom) {
 		var descUpper = String(descripcion).toUpperCase();
 		const MPpagos = [
 			{ metodo: "TARJETA", fn: MPtarjeta, id: "MP_tarjeta" },
-			{ metodo: "GIFT", fn: MPgiftCard, id: "MP_giftCard" },
 			{ metodo: "CHEQUE", fn: MPcheque, id: "MP_cheque" },
 			{ metodo: "VALE", fn: MPvale, id: "" },
 			{ metodo: "OTRO", fn: MPotros, id: "" },
@@ -53,6 +88,7 @@ function metodosPago(dom) {
 			{ metodo: "BILLETERA", fn: MPbilleteraMovil, id: "" },
 			{ metodo: "ONLINE", fn: MPpagoOnline, id: "" },
 			{ metodo: "EFECTIVO", fn: MPefectivo, id: "" },
+			{ metodo: "GIFT", fn: MPgiftCard, id: "MP_giftCard" },
 		];
 		var matched = false;
 		MPpagos.forEach((x) => {
@@ -74,6 +110,17 @@ function metodosPago(dom) {
 			else if (val == 8 || val == 6 || val == 7) MPdepositoCuenta();
 			else if (val == 27) MPgiftCard();
 			else MPefectivo();
+		}
+		if (!isCardMethodSelected()) {
+			$("#MP_tarjeta").hide();
+			$("#number_card").val("").prop("disabled", true).prop("required", false);
+			$(".badge-card").text("");
+		}
+		if (!isGiftCardMethodSelected()) {
+			$("#MP_giftCard").hide();
+			$("#montoGiftCardInput").val("0.00").prop("disabled", true).removeClass("is-valid is-invalid");
+			$("#gift_card_validation_msg").text("").addClass("d-none");
+			$('#add-payment input[name="balance_gift_card"]').val(0);
 		}
 		if (typeof unblockAmounts === "function") {
 			unblockAmounts();
@@ -164,14 +211,16 @@ function aplicarPagoMultiple() {
 	const metodos = obtenerMetodosMultiplesSeleccionados().slice(0, 3);
 
 	$("#MP_tarjeta").hide();
-	$('input[name="number_card"]').val("");
+	$('input[name="number_card"]').val("").prop("disabled", true).prop("required", false);
+	$(".badge-card").text("");
 	$("#MP_cheque").hide();
 	$('input[name="cheque_no"]').val("");
 	$("#MP_giftCard").hide();
+	$("#montoGiftCardInput").val("0.00").prop("disabled", true).removeClass("is-valid is-invalid");
+	$("#gift_card_validation_msg").text("").addClass("d-none");
 	$('#add-payment input[name="balance_gift_card"]').val(0);
 	$(".qrsimple").hide();
 	$("#html_montos_metodos_de_pago").empty();
-	$("#number_card").prop("required", false);
 
 	if (metodos.length === 0) {
 		ValidacionMetodoPago();
@@ -183,7 +232,13 @@ function aplicarPagoMultiple() {
 	$('input[name="paid_by_id"]').val(primeraForma);
 
 	const renderizados = new Set();
-	metodos.forEach((metodo) => {
+	// Renderizar primero los métodos distintos a Gift Card para que hasOtherInputs sea exacto
+	const ordenados = [...metodos].sort((a, b) => {
+		const ag = String(a.descripcion || "").toUpperCase().includes("GIFT") ? 1 : 0;
+		const bg = String(b.descripcion || "").toUpperCase().includes("GIFT") ? 1 : 0;
+		return ag - bg;
+	});
+	ordenados.forEach((metodo) => {
 		const fn = metodoPagoFuncion(metodo.descripcion);
 		if (!fn) return;
 		const fnName = fn.name;
@@ -244,12 +299,19 @@ $(document).on("change", ".multi-pay-method", function () {
 });
 
 function ValidacionMetodoPago() {
-	var suma = parseFloat(
-		$('#add-payment input[name="balance_gift_card"]').val(),
-	);
-	if (isNaN(suma)) {
-		suma = 0;
+	var giftCardActive = isGiftCardMethodSelected();
+	var giftCardAmount = 0;
+	if (giftCardActive) {
+		var rawInputGc = parseFloat($("#montoGiftCardInput").val());
+		var rawHiddenGc = parseFloat($('#add-payment input[name="balance_gift_card"]').val());
+		giftCardAmount = !isNaN(rawInputGc) ? rawInputGc : (!isNaN(rawHiddenGc) ? rawHiddenGc : 0);
+		if (giftCardAmount < 0) giftCardAmount = 0;
+		$('#add-payment input[name="balance_gift_card"]').val(giftCardAmount.toFixed(2));
+	} else {
+		$('#add-payment input[name="balance_gift_card"]').val(0);
 	}
+
+	var suma = giftCardAmount;
 	var montoTotal = parseFloat($("#grand-total").text().replace(/,/g, ""));
 	if (isNaN(montoTotal)) {
 		montoTotal = 0;
@@ -286,7 +348,47 @@ function ValidacionMetodoPago() {
 	} else {
 		$("#change").text("0.00");
 	}
-	if (Math.abs(suma - montoTotal) < 0.001) {
+
+	// Validar reglas específicas de Gift Card
+	var giftCardInvalid = false;
+	var giftCardMsg = "";
+	var saldoGiftCard = parseFloat($('#add-payment input[name="saldo_gift_card"]').val()) || 0;
+	if (giftCardActive) {
+		if (giftCardAmount <= 0) {
+			giftCardInvalid = true;
+			giftCardMsg = "El monto Gift Card debe ser mayor a 0.00.";
+		} else if (giftCardAmount > montoTotal + 0.001) {
+			giftCardInvalid = true;
+			giftCardMsg = "El monto Gift Card no puede superar el total de la venta (" + montoTotal.toFixed(2) + ").";
+		} else if (saldoGiftCard > 0 && giftCardAmount > saldoGiftCard + 0.001) {
+			giftCardInvalid = true;
+			giftCardMsg = "El monto supera el saldo de la tarjeta seleccionada (" + saldoGiftCard.toFixed(2) + ").";
+		}
+		if (giftCardInvalid) {
+			$("#montoGiftCardInput").removeClass("is-valid").addClass("is-invalid");
+			$("#gift_card_validation_msg").text(giftCardMsg).removeClass("d-none");
+		} else {
+			$("#montoGiftCardInput").removeClass("is-invalid").addClass("is-valid");
+			$("#gift_card_validation_msg").text("").addClass("d-none");
+		}
+	} else {
+		$("#montoGiftCardInput").removeClass("is-valid is-invalid");
+		$("#gift_card_validation_msg").text("").addClass("d-none");
+	}
+
+	// Regla estricta de monto cero (0.00): no permitir factura con total 0.00 salvo 100% Gift Card
+	var esFactura = $("input[name='bandera_factura_hidden']").val() == 1 || $("input[name='bandera_factura_hidden']").val() == "1";
+	var montoSujetoIva = Math.max(0, montoTotal - giftCardAmount);
+	var zeroAmountBlocked = false;
+	if (esFactura) {
+		if (montoTotal <= 0.0001) {
+			zeroAmountBlocked = true;
+		} else if (montoSujetoIva <= 0.0001 && !(giftCardActive && Math.abs(giftCardAmount - montoTotal) < 0.001 && giftCardAmount > 0)) {
+			zeroAmountBlocked = true;
+		}
+	}
+
+	if (Math.abs(suma - montoTotal) < 0.001 && !giftCardInvalid && !zeroAmountBlocked) {
 		// Todo correcto
 		guardarMetodosPagos();
 		arrayID.forEach((x) => {
@@ -334,6 +436,13 @@ function guardarMetodosPagos() {
 	$('input[name="monto_debito_automatico"]').val(
 		$("#montoDebitoAutomatico").val() || "",
 	);
+
+	if (isGiftCardMethodSelected()) {
+		var gcVal = parseFloat($("#montoGiftCardInput").val()) || parseFloat($('input[name="balance_gift_card"]').val()) || 0;
+		$('input[name="balance_gift_card"]').val(gcVal.toFixed(2));
+	} else {
+		$('input[name="balance_gift_card"]').val(0);
+	}
 }
 
 function getMontoInicialAutoFill() {
@@ -361,14 +470,32 @@ function appendMontoItemHtml(label, inputId) {
 
 function MPtarjeta() {
 	$("#MP_tarjeta").show();
+	$("#number_card").prop("disabled", false).prop("required", true);
 	let html = appendMontoItemHtml("Monto Tarjeta", "montoTarjeta");
 	if (html) $("#html_montos_metodos_de_pago").append(html);
-	$("#number_card").prop("required", true);
 	ValidacionMetodoPago();
 }
 
 function MPgiftCard() {
-	giftCard();
+	var sector = $('select[name="tipo_factura"]').val() || $('input[name="bandera_codigo_documento_sector_hidden"]').val() || 1;
+	var esFactura = $("input[name='bandera_factura_hidden']").val() == 1 || $("input[name='bandera_factura_hidden']").val() == "1";
+	if (esFactura && isSectorRestrictedForGiftCard(sector)) {
+		if (typeof Swal === "function") {
+			Swal.fire(
+				"Método no permitido",
+				"El pago con Gift Card no está habilitado para el documento sector seleccionado (Alquileres / Servicios Básicos / Hidrocarburos / GNV).",
+				"warning"
+			);
+		}
+		$("#MP_giftCard").hide();
+		$("#montoGiftCardInput").val("0.00").prop("disabled", true);
+		$('#add-payment input[name="balance_gift_card"]').val(0);
+		ValidacionMetodoPago();
+		return;
+	}
+	if (typeof giftCard === "function") {
+		giftCard();
+	}
 	ValidacionMetodoPago();
 }
 
@@ -486,3 +613,7 @@ window.MPdebitoAutomatico = MPdebitoAutomatico;
 window.ValidacionMetodoPago = ValidacionMetodoPago;
 window.metodosPago = metodosPago;
 window.aplicarPagoMultiple = aplicarPagoMultiple;
+window.isGiftCardMethodSelected = isGiftCardMethodSelected;
+window.isCardMethodSelected = isCardMethodSelected;
+window.maskCardNumber = maskCardNumber;
+window.isSectorRestrictedForGiftCard = isSectorRestrictedForGiftCard;

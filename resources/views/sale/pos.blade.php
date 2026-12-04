@@ -4304,6 +4304,9 @@
 
         $("#gift-card-btn").on("click", function(e) {
             if (!prepararModalPago(e)) return false;
+            if (typeof hideDatosInputTexto === 'function') {
+                hideDatosInputTexto();
+            }
             $("#number_card").prop("required", false);
             if (bandera_siat == 1)
                 $('select[name="paid_by_id_select"]').val(27);
@@ -4311,7 +4314,6 @@
                 $('select[name="paid_by_id_select"]').val(3);
 
             $('select[name="paid_by_id_select"]').selectpicker('refresh');
-            giftCard();
             MPgiftCard();
             unblockAmounts();
             bloqueoSegundoTabs();
@@ -4609,9 +4611,21 @@
                 $('input[name="bandera_factura_hidden"]').val(0);
             }
 
+            // Enmascaramiento / limpieza de tarjeta según método de pago
+            var cardActive = (typeof window.isCardMethodSelected === 'function') && window.isCardMethodSelected();
+            var maskedCard = '';
+            if (cardActive) {
+                var rawCard = $('#number_card').val() || '';
+                maskedCard = (typeof window.maskCardNumber === 'function') ? window.maskCardNumber(rawCard) : rawCard.replace(/\D/g, '');
+                $('#number_card').val(maskedCard);
+            } else {
+                $('#number_card').val('');
+            }
+
             var formData = $('#formPayment').serializeArray();
             // Aseguramos que NO lleve ajax_preview para que guarde y facture definitivamente
-            formData = formData.filter(function(item) { return item.name !== 'ajax_preview'; });
+            formData = formData.filter(function(item) { return item.name !== 'ajax_preview' && item.name !== 'number_card'; });
+            formData.push({ name: 'number_card', value: cardActive ? maskedCard : '' });
             formData.push({ name: '_token', value: $('meta[name="csrf-token"]').attr('content') });
 
             try { $('#spinner-div').show(); } catch (err) {}
@@ -4751,6 +4765,61 @@
 
                 var esFactura = $("input[name='bandera_factura_hidden']").val() == 1 || $("input[name='bandera_factura_hidden']").val() == "1";
 
+                // Validar descuento adicional >= 0 y <= subtotal
+                var totalVenta = parseFloat($("#grand-total").text().replace(/,/g, '')) || 0;
+                var descuentoAdic = parseFloat($('input[name="order_discount"]').val()) || 0;
+                var subtotalVenta = parseFloat($('#subtotal').text().replace(/,/g, '')) || (totalVenta + descuentoAdic);
+                if (descuentoAdic < 0 || descuentoAdic > subtotalVenta + 0.001) {
+                    Swal.fire('Error Validación', 'El descuento adicional debe ser mayor o igual a 0 y no puede superar el subtotal de la venta.', 'error');
+                    return;
+                }
+
+                // Validaciones estrictas SIAT de método de pago, Gift Card, Tarjeta y monto cero
+                if (esFactura) {
+                    var metodoPagoVal = parseInt($('select[name="paid_by_id_select"]').val(), 10) || 0;
+                    if (metodoPagoVal < 1) {
+                        Swal.fire('Error Validación', 'Debe seleccionar un método de pago SIAT válido.', 'error');
+                        return;
+                    }
+
+                    var giftCardActive = (typeof window.isGiftCardMethodSelected === 'function') && window.isGiftCardMethodSelected();
+                    var giftCardAmount = giftCardActive ? (parseFloat($('input[name="balance_gift_card"]').val()) || 0) : 0;
+                    var sectorActual = $('select[name="tipo_factura"]').val() || $('input[name="bandera_codigo_documento_sector_hidden"]').val() || 1;
+
+                    if (giftCardActive) {
+                        if (typeof window.isSectorRestrictedForGiftCard === 'function' && window.isSectorRestrictedForGiftCard(sectorActual)) {
+                            Swal.fire('Método no permitido', 'El pago con Gift Card no está habilitado para el documento sector seleccionado.', 'warning');
+                            return;
+                        }
+                        if (giftCardAmount <= 0) {
+                            Swal.fire('Error Validación', 'El monto de Gift Card debe ser mayor a 0.00.', 'error');
+                            $('#montoGiftCardInput').focus();
+                            return;
+                        }
+                        if (giftCardAmount > totalVenta + 0.001) {
+                            Swal.fire('Error Validación', 'El monto de Gift Card no puede superar el monto total de la venta.', 'error');
+                            $('#montoGiftCardInput').focus();
+                            return;
+                        }
+                    }
+
+                    var montoSujetoIva = Math.max(0, totalVenta - giftCardAmount);
+                    if (totalVenta <= 0.0001 || (montoSujetoIva <= 0.0001 && !(giftCardActive && Math.abs(giftCardAmount - totalVenta) < 0.001 && giftCardAmount > 0))) {
+                        Swal.fire('Error Validación', 'No se permite emitir facturas con monto total 0.00, salvo que se cancele íntegramente con Gift Card.', 'error');
+                        return;
+                    }
+
+                    var cardActive = (typeof window.isCardMethodSelected === 'function') && window.isCardMethodSelected();
+                    if (cardActive) {
+                        var cardDigits = ($('#number_card').val() || '').replace(/\D/g, '');
+                        if (cardDigits.length < 13 || cardDigits.length > 16) {
+                            Swal.fire('Error Validación', 'El número de tarjeta debe ser numérico y tener entre 13 y 16 dígitos.', 'error');
+                            $('#number_card').focus();
+                            return;
+                        }
+                    }
+                }
+
                 // Si NO hay SIAT o el switch de facturar está en NO: Guardar directamente como Nota de Venta rápida
                 if (!hasSiat || !esFactura) {
                     ejecutarGrabadoVentaPOS(false);
@@ -4769,22 +4838,34 @@
 
             // 2) Si estamos en el segundo paso (Datos Facturación / NIT)
             if (activeTab === '#segundoTab' || $('#segundoTab').hasClass('active')) {
-                // Validar tarjeta si es requerida
-                if ($("#number_card").prop('required') == true && ($("#number_card").val() == null || $("#number_card").val() == '' || $("#number_card").val().length < 19)) {
-                    Swal.fire('Error Validación', 'Campo Tarjeta de Credito/Debito Nulo ó Incompleto, Ingrese un valor', 'error');
+                // Validar tarjeta si es requerida (13 a 16 dígitos numéricos)
+                var cardActiveStep2 = (typeof window.isCardMethodSelected === 'function') && window.isCardMethodSelected();
+                if (cardActiveStep2 || $("#number_card").prop('required') == true) {
+                    var cardDigitsStep2 = ($("#number_card").val() || '').replace(/\D/g, '');
+                    if (cardDigitsStep2.length < 13 || cardDigitsStep2.length > 16) {
+                        Swal.fire('Error Validación', 'El número de tarjeta debe ser numérico y tener entre 13 y 16 dígitos.', 'error');
+                        return;
+                    }
+                }
+
+                // Validar restricción de Gift Card por Documento Sector
+                var sectorStep2 = $('select[name="tipo_factura"]').val() || $('input[name="bandera_codigo_documento_sector_hidden"]').val() || 1;
+                var giftCardActiveStep2 = (typeof window.isGiftCardMethodSelected === 'function') && window.isGiftCardMethodSelected();
+                if (giftCardActiveStep2 && typeof window.isSectorRestrictedForGiftCard === 'function' && window.isSectorRestrictedForGiftCard(sectorStep2)) {
+                    Swal.fire('Método no permitido', 'El pago con Gift Card no está habilitado para el documento sector seleccionado. Cambie el método de pago o el tipo de factura.', 'warning');
                     return;
                 }
 
-                // Validar datos de facturación
+                // Validar datos de facturación (nominatividad)
                 var valDoc = $('input[name="sales_valor_documento"]').val();
                 var razonSocial = $('input[name="sales_razon_social"]').val();
                 var casoEsp = $('select[name="sales_caso_especial"]').val() || $('input[name="sales_caso_especial_hidden"]').val();
 
-                if (!valDoc && casoEsp != 4) { // 4 = ventas menores
+                if ((!valDoc || !razonSocial) && casoEsp != 4) { // 4 = ventas menores
                     Swal.fire({
                         icon: 'warning',
-                        title: 'NIT / CI Requerido',
-                        text: 'Por favor ingrese el NIT o CI del cliente para facturar.'
+                        title: 'Datos del Cliente Requeridos',
+                        text: 'Por favor ingrese el NIT / CI y Razón Social del cliente para facturar.'
                     });
                     $('input[name="sales_valor_documento"]').focus();
                     return;
@@ -6494,6 +6575,14 @@
                 $('.badge-card').text(' ');
             }
 
+        });
+
+        formulario.addEventListener('blur', (e) => {
+            var digits = (e.target.value || '').replace(/\D/g, '');
+            if (digits.length >= 13 && digits.length <= 16 && typeof window.maskCardNumber === 'function') {
+                var masked = window.maskCardNumber(digits);
+                e.target.value = masked.replace(/([0-9]{4})/g, '$1 ').trim();
+            }
         });
 
         // Control exclusivo de modo Online / Offline en el POS

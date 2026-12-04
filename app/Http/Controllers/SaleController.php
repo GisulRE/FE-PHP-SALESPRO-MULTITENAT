@@ -670,6 +670,111 @@ class SaleController extends Controller
         }
     }
 
+    private function getSiatMethodDescription(int $codigoMetodoPago): string
+    {
+        if ($codigoMetodoPago < 1) {
+            return '';
+        }
+        $desc = SiatParametricaVario::where('tipo_clasificador', 'tipoMetodoPago')
+            ->where('codigo_clasificador', $codigoMetodoPago)
+            ->value('descripcion');
+        return strtoupper(trim((string) $desc));
+    }
+
+    private function siatMethodIncludesGiftCard(int $codigoMetodoPago): bool
+    {
+        if ($codigoMetodoPago === 27) {
+            return true;
+        }
+        return str_contains($this->getSiatMethodDescription($codigoMetodoPago), 'GIFT');
+    }
+
+    private function siatMethodIncludesCard(int $codigoMetodoPago): bool
+    {
+        if (in_array($codigoMetodoPago, [2, 4], true)) {
+            return true;
+        }
+        $desc = $this->getSiatMethodDescription($codigoMetodoPago);
+        return str_contains($desc, 'TARJETA') || str_contains($desc, 'CARD');
+    }
+
+    private function maskSiatCardNumber(?string $raw): ?string
+    {
+        $digits = preg_replace('/\D/', '', (string) ($raw ?? ''));
+        $len = strlen($digits);
+        if ($len < 13 || $len > 16) {
+            return null;
+        }
+        return substr($digits, 0, 4) . str_repeat('0', $len - 8) . substr($digits, -4);
+    }
+
+    private function validateSiatPaymentConditions(array $data): ?string
+    {
+        $orderDiscount = (float) ($data['order_discount'] ?? 0);
+        if ($orderDiscount < 0) {
+            return 'El descuento adicional no puede ser negativo.';
+        }
+        $subtotals = array_map('floatval', (array) ($data['subtotal'] ?? []));
+        $sumaSubtotales = array_sum($subtotals);
+        if ($sumaSubtotales > 0 && $orderDiscount > ($sumaSubtotales + 0.001)) {
+            return 'El descuento adicional no puede superar el subtotal de la venta.';
+        }
+
+        if (($data['bandera_factura_hidden'] ?? 0) != 1) {
+            return null;
+        }
+
+        $metodoPago = (int) ($data['paid_by_id'] ?? 0);
+        if ($metodoPago < 1) {
+            return 'El código de método de pago SIAT es obligatorio.';
+        }
+
+        $grandTotal = (float) ($data['grand_total'] ?? 0);
+        $sector = (int) ($data['bandera_codigo_documento_sector_hidden'] ?? $data['tipo_factura'] ?? 1);
+        $includesGiftCard = $this->siatMethodIncludesGiftCard($metodoPago);
+        $giftCardAmount = $includesGiftCard ? (float) ($data['monto_gift_card'] ?? $data['balance_gift_card'] ?? 0) : 0.0;
+
+        if ($includesGiftCard) {
+            if (in_array($sector, [2, 3, 13, 38, 40], true)) {
+                return 'El pago con Gift Card no está habilitado para el documento sector seleccionado.';
+            }
+            if ($giftCardAmount <= 0) {
+                return 'El monto de Gift Card debe ser mayor a 0.00 cuando el método de pago incluye Gift Card.';
+            }
+            if ($giftCardAmount > ($grandTotal + 0.001)) {
+                return 'El monto de Gift Card no puede superar el monto total de la venta.';
+            }
+        }
+
+        if ($grandTotal <= 0.0001) {
+            return 'No se permite emitir facturas con monto total igual a 0.00.';
+        }
+
+        $montoSujetoIva = max(0, round($grandTotal - $giftCardAmount, 2));
+        $isFullGiftCard = $includesGiftCard && abs($giftCardAmount - $grandTotal) < 0.001 && $giftCardAmount > 0;
+        if ($montoSujetoIva <= 0.0001 && !$isFullGiftCard) {
+            return 'No se permite emitir facturas con monto sujeto a IVA igual a 0.00, salvo cancelación íntegra con Gift Card.';
+        }
+
+        if ($this->siatMethodIncludesCard($metodoPago)) {
+            $cardDigits = preg_replace('/\D/', '', (string) ($data['number_card'] ?? ''));
+            if (strlen($cardDigits) < 13 || strlen($cardDigits) > 16) {
+                return 'El número de tarjeta debe ser numérico y tener entre 13 y 16 dígitos.';
+            }
+        }
+
+        $casoEspecial = (int) ($data['sales_caso_especial'] ?? $data['sales_caso_especial_hidden'] ?? 1);
+        if ($casoEspecial !== 4) {
+            $valDoc = trim((string) ($data['sales_valor_documento'] ?? ''));
+            $razonSocial = trim((string) ($data['sales_razon_social'] ?? ''));
+            if ($valDoc === '' || $razonSocial === '') {
+                return 'Debe ingresar el NIT / CI y Razón Social válidos del cliente.';
+            }
+        }
+
+        return null;
+    }
+
     public function store(Request $request)
     {
         $is_ajax = $request->input('_ajax_flag') === '1';
@@ -740,6 +845,15 @@ class SaleController extends Controller
             }
 
             return redirect()->back()->with('not_permitted', $message);
+        }
+
+        $siatValidationError = $this->validateSiatPaymentConditions($request->all());
+        if ($siatValidationError !== null) {
+            if ($is_ajax || $request->ajax() || $request->wantsJson() || $request->input('ajax_preview')) {
+                return response()->json(['status' => false, 'message' => $siatValidationError], 422);
+            }
+
+            return redirect()->back()->with('not_permitted', $siatValidationError);
         }
 
         try {
@@ -1427,7 +1541,11 @@ class SaleController extends Controller
                     $pago_d_automatico->payment_note = $paying_method . ', monto aplicado  de: ' . $data['monto_debito_automatico'];
                     $pago_d_automatico->save();
                 }
-                if (!empty($data['balance_gift_card']) && $data['balance_gift_card'] > 0) {
+                $giftCardPaidAmount = (float) ($data['monto_gift_card'] ?? $data['balance_gift_card'] ?? 0);
+                if (($data['bandera_factura_hidden'] ?? 0) == 1 && !$this->siatMethodIncludesGiftCard((int) ($data['paid_by_id'] ?? 1))) {
+                    $giftCardPaidAmount = 0;
+                }
+                if ($giftCardPaidAmount > 0) {
                     $paying_method = 'Tarjeta_Regalo';
                     $account_id = $getAccountId('account_id_giftcard', $data['paid_by_id'] ?? 4);
 
@@ -1438,17 +1556,17 @@ class SaleController extends Controller
                     $data['payment_reference'] = 'spr-' . date("Ymd") . '-' . date("his");
                     $pago_gift_card->payment_reference = $data['payment_reference'];
 
-                    $pago_gift_card->amount = $data['balance_gift_card'];
+                    $pago_gift_card->amount = number_format($giftCardPaidAmount, 2, '.', '');
                     $pago_gift_card->change = 0;
                     $pago_gift_card->paying_method = $paying_method;
-                    $pago_gift_card->payment_note = $paying_method . ', descuento aplicado  de: ' . $data['balance_gift_card'];
+                    $pago_gift_card->payment_note = $paying_method . ', descuento aplicado  de: ' . $pago_gift_card->amount;
                     $pago_gift_card->save();
 
                     //reducimos el balance de la gift card usada
                     if (!empty($data['tarjeta_regalo_hidden_id'])) {
                         $update_gift_card = GiftCard::find($data['tarjeta_regalo_hidden_id']);
                         if ($update_gift_card) {
-                            $update_gift_card->expense += $data['balance_gift_card'];
+                            $update_gift_card->expense += $giftCardPaidAmount;
                             $update_gift_card->save();
 
                             $data_last_payment = Payment::latest()->first();
@@ -1485,7 +1603,9 @@ class SaleController extends Controller
                         $paying_method = 'Qr_simple';
                     } elseif ($tipo_btn_fb === 'deposito' || in_array($paid_by_fb, [7, 8])) {
                         $paying_method = 'Deposito';
-                    } elseif ($paid_by_fb === 2) {
+                    } elseif ($paid_by_fb === 27 || $this->siatMethodIncludesGiftCard($paid_by_fb)) {
+                        $paying_method = 'Tarjeta_Regalo';
+                    } elseif ($paid_by_fb === 2 || $this->siatMethodIncludesCard($paid_by_fb)) {
                         $paying_method = 'Tarjeta_Credito_Debito';
                     } elseif ($paid_by_fb === 3) {
                         $paying_method = 'Cheque';
@@ -1617,15 +1737,12 @@ class SaleController extends Controller
                 $obj_cliente->glosa_periodo_facturado = $data['glosa_periodo_facturado'] ?? null;
                 $obj_cliente->usuario = Auth::user()->name ?? 'POS';
 
-                // En caso de tarjeta de crédito/débito se procede enmascarar.
-                if (!empty($data['number_card'])) {
-                    $nro_tarjeta = Str::of($data['number_card'])->replaceMatches('/[^A-Za-z0-9]++/', '');
-                    $primeros_cuatro = Str::substr($nro_tarjeta, 0, 4);
-                    $relleno = "00000000";
-                    $ultimos_cuatro = Str::substr($nro_tarjeta, 12, 4);
-                    $nro_completo = $primeros_cuatro . $relleno . $ultimos_cuatro;
-
-                    $obj_cliente->numero_tarjeta_credito_debito = $nro_completo;
+                // En caso de tarjeta de crédito/débito se procede enmascarar (13 a 16 dígitos).
+                $metodoPagoSiat = (int) ($data['paid_by_id'] ?? 1);
+                if ($this->siatMethodIncludesCard($metodoPagoSiat) && !empty($data['number_card'])) {
+                    $obj_cliente->numero_tarjeta_credito_debito = $this->maskSiatCardNumber($data['number_card']);
+                } else {
+                    $obj_cliente->numero_tarjeta_credito_debito = null;
                 }
                 // Setear nro. factura y aumentamos el correlativo
                 $data_biller = Biller::where('id', $data['biller_id'])->first();
@@ -2052,11 +2169,11 @@ class SaleController extends Controller
             $obj_cliente->tipo_caso_especial      = $caso_especial_val;
             $obj_cliente->tipo_metodo_pago        = $metodo_pago_val;
 
-            // Tarjeta de crédito/débito – enmascarar número
-            if (!empty($data['number_card'])) {
-                $nro_tarjeta    = Str::of($data['number_card'])->replaceMatches('/[^A-Za-z0-9]++/', '');
-                $nro_completo   = Str::substr($nro_tarjeta, 0, 4) . "00000000" . Str::substr($nro_tarjeta, 12, 4);
-                $obj_cliente->numero_tarjeta_credito_debito = $nro_completo;
+            // Tarjeta de crédito/débito – enmascarar número (13 a 16 dígitos) solo si método incluye tarjeta
+            if ($this->siatMethodIncludesCard($metodo_pago_val) && !empty($data['number_card'])) {
+                $obj_cliente->numero_tarjeta_credito_debito = $this->maskSiatCardNumber($data['number_card']);
+            } else {
+                $obj_cliente->numero_tarjeta_credito_debito = null;
             }
 
             // ─── Punto de venta y correlativo de factura ──────────────────────

@@ -934,8 +934,14 @@ trait SiatTrait
             $data_venta->order_discount = 0;
         }
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
         $complemento = "";
         if ($data_cliente->complemento_documento != null) {
@@ -983,7 +989,7 @@ trait SiatTrait
                 "nombreRazonSocial" => $data_cliente->razon_social,
                 "numeroDocumento" => $data_cliente->valor_documento,
                 "numeroFactura" => (int) $data_cliente->nro_factura,
-                "numeroTarjeta" => $nro_tarjeta ? (int) $nro_tarjeta : 0,
+                "numeroTarjeta" => $nro_tarjeta ?: null,
                 "telefono" => $data_sucursal->telefono,
                 "tipoCambio" => 1,
                 "usuario" => $data_cliente->usuario,
@@ -1219,8 +1225,14 @@ trait SiatTrait
         }
 
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
 
         $complemento = "";
@@ -1528,8 +1540,14 @@ trait SiatTrait
             $data_venta->order_discount = 0;
         }
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
         $complemento = "";
         if ($data_cliente->complemento_documento != null) {
@@ -1742,8 +1760,14 @@ trait SiatTrait
             $data_venta->order_discount = 0;
         }
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
         $complemento = "";
         if ($data_cliente->complemento_documento != null) {
@@ -2001,8 +2025,14 @@ trait SiatTrait
             $data_venta->order_discount = 0;
         }
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
         $complemento = "";
         if ($data_cliente->complemento_documento != null) {
@@ -2961,8 +2991,14 @@ Descripción: " . $data_response['descripcion'];
             $data_venta->order_discount = 0;
         }
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
         $complemento = "";
         if ($data_cliente->complemento_documento != null) {
@@ -3219,8 +3255,14 @@ Descripción: " . $data_response['descripcion'];
             $data_venta->order_discount = 0;
         }
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
         $complemento = "";
         if ($data_cliente->complemento_documento != null) {
@@ -3806,8 +3848,14 @@ Descripción: " . $data_response['descripcion'];
             $data_venta->order_discount = 0;
         }
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
         $complemento = "";
         if ($data_cliente->complemento_documento != null) {
@@ -4015,8 +4063,14 @@ Descripción: " . $data_response['descripcion'];
             $data_venta->order_discount = 0;
         }
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
         $complemento = "";
         if ($data_cliente->complemento_documento != null) {
@@ -4307,8 +4361,14 @@ Descripción: " . $data_response['descripcion'];
             $data_venta->order_discount = 0;
         }
         $nro_tarjeta = null;
-        if ($data_cliente->numero_tarjeta_credito_debito != null) {
-            $nro_tarjeta = $data_cliente->numero_tarjeta_credito_debito;
+        if (!empty($data_cliente->numero_tarjeta_credito_debito)) {
+            $cardDigits = preg_replace('/\D/', '', (string) $data_cliente->numero_tarjeta_credito_debito);
+            $len = strlen($cardDigits);
+            if ($len >= 13 && $len <= 16) {
+                $nro_tarjeta = substr($cardDigits, 0, 4) . str_repeat('0', $len - 8) . substr($cardDigits, -4);
+            } elseif ($len > 0) {
+                $nro_tarjeta = $cardDigits;
+            }
         }
         $complemento = "";
         if ($data_cliente->complemento_documento != null) {
