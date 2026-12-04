@@ -5459,7 +5459,10 @@ class SaleController extends Controller
             $cuf,
             $codigoPuntoVenta,
             $sucursal,
-            ['company_id' => $companyId]
+            [
+                'company_id' => $companyId,
+                'url_qr'     => $request->input('url_qr'),
+            ]
         );
 
         return response()->json($respuesta);
@@ -6551,7 +6554,8 @@ class SaleController extends Controller
                     $op['options'] .= '<button type="button" class="emitir-nota-credito-debito-btn btn btn-dark" style="background-color: #6f42c1; border-color: #6f42c1; color: white;" data-id = "' . $list_facturas[$i]['cuf'] . '" title="Emitir Nota de Crédito/Débito SIAT"><i class="fa fa-undo"></i></button>';
                 }
                 if ($cufActual !== '') {
-                    $op['options'] .= '<button type="button" class="consultar-estado-factura-btn btn btn-secondary" style="background-color: #343a40; border-color: #343a40; color: white;" data-id = "' . $cufActual . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" title="Consultar Estado en SIAT"><i class="fa fa-search"></i></button>';
+                    $urlQr = trim((string) ($list_facturas[$i]['ulr_qr'] ?? $list_facturas[$i]['url_qr'] ?? ''));
+                    $op['options'] .= '<button type="button" class="consultar-estado-factura-btn btn btn-secondary" style="background-color: #343a40; border-color: #343a40; color: white;" data-id = "' . $cufActual . '" data-ptoventa = "' . $list_facturas[$i]['codigoPuntoVenta'] . '" data-sucursal = "' . $list_facturas[$i]['codigoSucursal'] . '" data-urlqr = "' . e($urlQr) . '" title="Consultar Estado en SIAT"><i class="fa fa-search"></i></button>';
                 }
                 $op['options'] .= '<button type="button" class="reenviar-factura-modal btn btn-success" data-id = "' . $list_facturas[$i]['cuf'] . '" data-toggle="modal" data-target="#reenviar-factura-modal" title="Reenviar Factura"><i class="fa fa-whatsapp"></i></button>';
 

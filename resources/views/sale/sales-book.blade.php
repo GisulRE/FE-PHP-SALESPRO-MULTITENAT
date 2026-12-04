@@ -817,6 +817,7 @@
                         </div>
                     </div>
                     <div class="modal-footer">
+                        <a id="siat-estado-url-qr" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="display:none;"><i class="fa fa-external-link"></i> Ver Factura en SIAT</a>
                         <button type="button" class="btn btn-secondary" data-dismiss="modal">{{ __('file.Close') }}</button>
                     </div>
                 </div>
@@ -1522,6 +1523,7 @@
             var cuf = String($btn.data('id') || '').trim();
             var puntoVenta = $btn.data('ptoventa');
             var sucursal = $btn.data('sucursal');
+            var urlQr = String($btn.data('urlqr') || '').trim();
             var $tr = $btn.closest('tr');
             var rowData = null;
 
@@ -1553,6 +1555,8 @@
             $('#siat-estado-transaccion').text('-');
             $('#siat-estado-recepcion').text('-');
             $('#siat-estado-badge').attr('class', 'badge badge-secondary').text('Consultando...');
+            if (!urlQr && rowData) { urlQr = String(rowData.ulr_qr || rowData.url_qr || '').trim(); }
+            $('#siat-estado-url-qr').attr('href', '#').hide();
             $('#siat-estado-mensajes-wrap').hide();
             $('#siat-estado-mensajes').empty();
 
@@ -1564,6 +1568,7 @@
                     cuf: cuf,
                     punto_venta_id: puntoVenta,
                     sucursal_id: sucursal,
+                    url_qr: urlQr,
                     _token: '{{ csrf_token() }}'
                 },
                 success: function(data) {
@@ -1591,6 +1596,12 @@
                     $('#siat-estado-transaccion').text(data.istransaccion ? 'Exitosa (true)' : 'No confirmada (false)');
                     $('#siat-estado-recepcion').text(data.codigo_recepcion || '-');
                     $('#siat-estado-local').text(data.estado_local || 'Sin registro local');
+                    var finalUrlSiat = String(data.url_siat || urlQr || '').trim();
+                    if (finalUrlSiat !== '') {
+                        $('#siat-estado-url-qr').attr('href', finalUrlSiat).show();
+                    } else {
+                        $('#siat-estado-url-qr').attr('href', '#').hide();
+                    }
 
                     if (Array.isArray(data.mensajes_recepcion) && data.mensajes_recepcion.length > 0) {
                         data.mensajes_recepcion.forEach(function(m) {

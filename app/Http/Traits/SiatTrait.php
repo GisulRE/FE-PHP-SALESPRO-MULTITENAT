@@ -2575,6 +2575,16 @@ Descripción: " . $data_response['descripcion'];
             $isTransaccion = (bool) ($data['istransaccion'] ?? $data['transaccion'] ?? false);
             $mensajes = $data['mensajes_recepcion'] ?? $data['mensajesRecepcion'] ?? [];
 
+            $urlSiat = trim((string) ($context['url_qr'] ?? $data['ulr_qr'] ?? $data['url_qr'] ?? ''));
+            if ($urlSiat === '') {
+                try {
+                    $facturaInfo = $this->getFacturaData((string) $cuf);
+                    if (is_array($facturaInfo)) {
+                        $urlSiat = trim((string) ($facturaInfo['ulr_qr'] ?? $facturaInfo['url_qr'] ?? ''));
+                    }
+                } catch (\Throwable $e) {}
+            }
+
             return [
                 'estado'             => true,
                 'codigo_estado'      => $codigoEstado,
@@ -2584,6 +2594,7 @@ Descripción: " . $data_response['descripcion'];
                 'mensajes_recepcion' => is_array($mensajes) ? $mensajes : [],
                 'estado_local'       => $localRecord ? $localRecord->estado_factura : null,
                 'nro_factura_local'  => $localRecord ? $localRecord->nro_factura : null,
+                'url_siat'           => $urlSiat !== '' ? $urlSiat : null,
                 'mensaje'            => 'Estado SIAT: ' . ($codigoEstado ?? '-') . ' - ' . $codigoDesc,
             ];
         }
