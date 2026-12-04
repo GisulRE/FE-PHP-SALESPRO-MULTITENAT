@@ -783,7 +783,7 @@
                                     <div class="col-md-6">
                                         <p class="mb-1"><strong>Fecha:</strong> <span id="siat-estado-fecha">-</span></p>
                                         <p class="mb-1"><strong>Total:</strong> <span id="siat-estado-total">-</span></p>
-                                        <p class="mb-1"><strong>Estado Local (BD):</strong> <span id="siat-estado-local">-</span></p>
+                                        <p class="mb-1"><strong>Estado de la Factura:</strong> <span id="siat-estado-local">-</span></p>
                                     </div>
                                 </div>
                                 <hr class="my-2">
@@ -1595,7 +1595,7 @@
                     $('#siat-estado-descripcion').text(desc);
                     $('#siat-estado-transaccion').text(data.istransaccion ? 'Exitosa (true)' : 'No confirmada (false)');
                     $('#siat-estado-recepcion').text(data.codigo_recepcion || '-');
-                    $('#siat-estado-local').text(data.estado_local || 'Sin registro local');
+                    $('#siat-estado-local').text(desc);
                     var finalUrlSiat = String(data.url_siat || urlQr || '').trim();
                     if (finalUrlSiat !== '') {
                         $('#siat-estado-url-qr').attr('href', finalUrlSiat).show();
