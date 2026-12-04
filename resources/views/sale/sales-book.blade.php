@@ -359,6 +359,7 @@
                                     <div class="col-md-6">
                                         <p class="mb-1"><strong>Fecha:</strong> <span id="modal-fecha-book">-</span></p>
                                         <p class="mb-1"><strong>Total:</strong> <span id="modal-total-book">-</span></p>
+                                        <p class="mb-1"><strong>Correo:</strong> <span id="modal-correo-book">-</span></p>
                                     </div>
                                 </div>
                             </div>
@@ -1387,6 +1388,7 @@
                     $('#modal-nit-book').text(nit || '-');
                     $('#modal-fecha-book').text(fechaEmision || '-');
                     $('#modal-total-book').text('Bs. ' + (montoTotal || '-'));
+                    $('#modal-correo-book').text('Cargando...');
                     $('#factura-info-card-book').show();
 
                     window.facturaAnulacionData = {
@@ -1397,24 +1399,24 @@
                         fecha: fechaEmision
                     };
 
-                    if (accion === 'anular') {
-                        $.ajax({
-                            url: '{{ route('sales.get_customer_phone_by_cuf') }}',
-                            type: 'POST',
-                            data: {
-                                cuf: id,
-                                _token: '{{ csrf_token() }}'
-                            },
-                            success: function(response) {
-                                if (response.success && response.phone) {
-                                    $('#whatsapp_phone_book').val(response.phone);
-                                }
-                            },
-                            error: function() {
-                                console.log('No se pudo obtener el teléfono del cliente');
+                    $.ajax({
+                        url: '{{ route('sales.get_customer_phone_by_cuf') }}',
+                        type: 'POST',
+                        data: {
+                            cuf: id,
+                            _token: '{{ csrf_token() }}'
+                        },
+                        success: function(response) {
+                            $('#modal-correo-book').text(response && response.email ? response.email : 'Sin correo registrado');
+                            if (accion === 'anular' && response && response.success && response.phone) {
+                                $('#whatsapp_phone_book').val(response.phone);
                             }
-                        });
-                    }
+                        },
+                        error: function() {
+                            $('#modal-correo-book').text('No disponible');
+                            console.log('No se pudieron obtener los datos de contacto del cliente');
+                        }
+                    });
                 } else {
                     $('#factura-info-card-book').hide();
                     window.facturaAnulacionData = {};

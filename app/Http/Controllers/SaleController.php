@@ -5581,25 +5581,53 @@ class SaleController extends Controller
     public function getCustomerPhoneByCuf(Request $request)
     {
         try {
-            $cuf = $request->input('cuf');
+            $cuf = trim((string) $request->input('cuf'));
             $customer_sale = CustomerSale::where('cuf', $cuf)->first();
-            
+            $phone = null;
+            $email = null;
+
             if ($customer_sale) {
+                $email = !empty($customer_sale->email) ? trim((string) $customer_sale->email) : null;
                 $sale = Sale::find($customer_sale->sale_id);
                 if ($sale && $sale->customer_id) {
                     $customer = Customer::find($sale->customer_id);
-                    if ($customer && $customer->phone_number) {
-                        return response()->json([
-                            'success' => true,
-                            'phone' => $customer->phone_number
-                        ]);
+                    if ($customer) {
+                        if (!empty($customer->phone_number)) {
+                            $phone = $customer->phone_number;
+                        }
+                        if (empty($email) && !empty($customer->email)) {
+                            $email = trim((string) $customer->email);
+                        }
                     }
                 }
             }
-            
+
+            if (empty($email) && $cuf !== '') {
+                $facturaSiat = $this->getFacturaData($cuf);
+                if (is_array($facturaSiat)) {
+                    $email = $facturaSiat['email']
+                        ?? $facturaSiat['correo']
+                        ?? $facturaSiat['correoElectronico']
+                        ?? null;
+                    if (is_string($email)) {
+                        $email = trim($email);
+                    }
+                }
+            }
+
+            if ($phone || $email) {
+                return response()->json([
+                    'success' => true,
+                    'phone' => $phone,
+                    'email' => $email,
+                ]);
+            }
+
             return response()->json([
                 'success' => false,
-                'message' => 'No se encontró número de teléfono'
+                'phone' => null,
+                'email' => null,
+                'message' => 'No se encontró teléfono ni correo del cliente'
             ]);
         } catch (\Exception $e) {
             return response()->json([
