@@ -14,6 +14,10 @@
 
 Auth::routes();
 
+Route::get('/login/company-by-nit', 'Auth\LoginController@lookupCompanyByNit')
+    ->middleware('throttle:60,1')
+    ->name('login.company_by_nit');
+
 Route::get('/check-latency', function () {
     return response()->json([
         'status' => 'ok',
@@ -764,5 +768,4 @@ Route::group(['middleware' => ['auth', 'active']], function () {
 
 
 //Auth::routes();
-
 //Route::get('/home', 'HomeController@index')->name('home');

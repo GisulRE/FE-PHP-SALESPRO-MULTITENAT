@@ -10,7 +10,9 @@ use App\PosSetting;
 use App\SiatCufd;
 use Illuminate\Foundation\Auth\AuthenticatesUsers;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Session;
 
 
@@ -35,6 +37,105 @@ class LoginController extends Controller
      * @var string
      */
     protected $redirectTo = '/';
+
+    /**
+     * Show the application's login form with optional preloaded company branding by NIT.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\View\View
+     */
+    public function showLoginForm(Request $request)
+    {
+        $initialNit = trim((string) (old('nit_login') ?? $request->cookie('remember_nit') ?? session('login_nit') ?? ''));
+        $initialCompany = $initialNit !== '' ? $this->resolveCompanyBrandingByNit($initialNit) : null;
+        $defaultLogoUrl = file_exists(public_path('logo/logo.png')) ? url('public/logo/logo.png') : null;
+
+        return view('auth.login', [
+            'initialNit' => $initialNit,
+            'initialCompany' => $initialCompany,
+            'defaultLogoUrl' => $defaultLogoUrl,
+        ]);
+    }
+
+    /**
+     * Public JSON endpoint to identify a company and its logo/title by NIT.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function lookupCompanyByNit(Request $request)
+    {
+        $nit = trim((string) $request->query('nit', $request->input('nit', '')));
+        if ($nit === '') {
+            return response()->json([
+                'found' => false,
+                'message' => 'Por favor ingresa un número de NIT.',
+            ]);
+        }
+
+        $companyData = $this->resolveCompanyBrandingByNit($nit);
+        if (!$companyData) {
+            return response()->json([
+                'found' => false,
+                'message' => 'No se encontró ninguna empresa registrada con el NIT ingresado.',
+            ]);
+        }
+
+        return response()->json([
+            'found' => true,
+            'company' => $companyData,
+        ]);
+    }
+
+    /**
+     * Resolve company details and general_settings branding for a given NIT.
+     *
+     * @param  string  $nit
+     * @return array|null
+     */
+    protected function resolveCompanyBrandingByNit($nit)
+    {
+        $nit = trim((string) $nit);
+        if ($nit === '') {
+            return null;
+        }
+
+        $company = Company::where('nit', $nit)->first();
+        if (!$company) {
+            return null;
+        }
+
+        $setting = null;
+        if (Schema::hasTable('general_settings')) {
+            $query = DB::table('general_settings');
+            if (Schema::hasColumn('general_settings', 'company_id')) {
+                $setting = $query->where('company_id', $company->id)->orderByDesc('id')->first();
+            } else {
+                $setting = $query->orderByDesc('id')->first();
+            }
+        }
+
+        $siteTitle = ($setting && !empty($setting->site_title)) ? trim((string) $setting->site_title) : $company->name;
+        $logoFile = ($setting && !empty($setting->site_logo)) ? trim((string) $setting->site_logo) : null;
+        $hasCustomLogo = false;
+        $logoUrl = null;
+
+        if ($logoFile !== null && file_exists(public_path('logo/' . $logoFile))) {
+            $hasCustomLogo = true;
+            $logoUrl = url('public/logo/' . rawurlencode($logoFile));
+        }
+
+        return [
+            'id' => $company->id,
+            'nit' => $company->nit,
+            'name' => $company->name,
+            'site_title' => $siteTitle,
+            'logo_file' => $hasCustomLogo ? $logoFile : null,
+            'logo_url' => $logoUrl,
+            'has_custom_logo' => $hasCustomLogo,
+            'theme' => ($setting && !empty($setting->theme)) ? $setting->theme : 'default.css',
+        ];
+    }
 
     public function credentials(Request $request)
     {
@@ -98,7 +199,7 @@ class LoginController extends Controller
      */
     public function __construct()
     {
-        $this->middleware('guest')->except('logout');
+        $this->middleware('guest')->except(['logout', 'lookupCompanyByNit']);
     }
 
     public function username()
