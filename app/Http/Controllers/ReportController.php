@@ -2817,12 +2817,46 @@ class ReportController extends Controller
         return view('report.sale_biller_detail', compact('report_data_list', 'start_date', 'end_date', 'biller_id', 'warehouse_id', 'lims_warehouse_list', 'billers'));
     }
 
-    public function reportProducts()
+    public function reportProducts(Request $request)
     {
+        $warehouse_id = $request->input('warehouse_id', 0);
+        $lims_warehouse_list = Warehouse::where('is_active', true)->get();
 
         $list_products = Product::where('is_active', true)->orderBy('code', 'ASC')->get();
 
-        return view('report.product_details', compact('list_products'));
+        if ($warehouse_id > 0) {
+            $warehouseCosts = Product_Warehouse::where('warehouse_id', $warehouse_id)
+                ->pluck('cost', 'product_id');
+
+            foreach ($list_products as $item) {
+                if (isset($warehouseCosts[$item->id]) && !is_null($warehouseCosts[$item->id])) {
+                    $item->cost = $warehouseCosts[$item->id];
+                }
+            }
+        }
+
+        return view('report.product_details', compact('list_products', 'lims_warehouse_list', 'warehouse_id'));
+    }
+
+    public function recalculateProductCosts(Request $request)
+    {
+        try {
+            $warehouseId = $request->input('warehouse_id', 'all');
+            $rangeType = $request->input('range_type', '30');
+            $startDate = null;
+            $endDate = date('Y-m-d');
+            if ($rangeType === '30') $startDate = date('Y-m-d', strtotime('-30 days'));
+            elseif ($rangeType === '60') $startDate = date('Y-m-d', strtotime('-60 days'));
+            elseif ($rangeType === 'month') $startDate = date('Y-m-01');
+            elseif ($rangeType === 'custom') {
+                $startDate = $request->input('start_date');
+                $endDate = $request->input('end_date') ?: date('Y-m-d');
+            }
+            $result = \App\Services\ProductCostService::recalculateBulkCosts($warehouseId, $startDate, $endDate);
+            return response()->json(['success' => true, 'message' => 'Costo promedio recalculado exitosamente.', 'data' => $result]);
+        } catch (\Throwable $th) {
+            return response()->json(['success' => false, 'message' => $th->getMessage()], 500);
+        }
     }
 
     public function reportProductRenueve(Request $request)
@@ -2918,9 +2952,9 @@ class ReportController extends Controller
             foreach ($items as $key => $item) {
                 if ($item->product->is_variant) {
                     $lims_product_variant_data = ProductVariant::select('id', 'variant_id', 'qty')->FindExactProductWithCode($item->product_id, $item->product->code)->first();
-                    $cost = $this->costoActualizadoProducto($item->product_id, $lims_product_variant_data->variant_id);
+                    $cost = $this->costoActualizadoProducto($item->product_id, $lims_product_variant_data->variant_id, $return->warehouse_id);
                 } else {
-                    $cost = $this->costoActualizadoProducto($item->product_id, null);
+                    $cost = $this->costoActualizadoProducto($item->product_id, null, $return->warehouse_id);
                 }
 
                 $due = abs($due);
@@ -3081,22 +3115,9 @@ class ReportController extends Controller
         return $method . "";
     }
 
-    function costoActualizadoProducto($id_producto, $id_variant = null)
+    function costoActualizadoProducto($id_producto, $id_variant = null, $warehouse_id = null)
     {
-        $costo = 0;
-        if ($id_variant)
-            $item = ProductPurchase::select('id', 'purchase_id', 'net_unit_cost')->where([['status', true], ['product_id', $id_producto], ['variant_id', $id_variant]])->orderBy('created_at', 'desc')->first();
-        else
-            $item = ProductPurchase::select('id', 'purchase_id', 'net_unit_cost')->where([['status', true], ['product_id', $id_producto]])->orderBy('created_at', 'desc')->first();
-        if ($item) {
-            //Log::info("Purchase get Cost id:" . $item->purchase_id);
-            $costo = $item->net_unit_cost;
-        } else {
-            $producto = Product::select('id', 'cost')->find($id_producto);
-            //Log::info("Product get Cost id:" . $producto->id);
-            $costo = $producto->cost;
-        }
-        return $costo;
+        return \App\Services\ProductCostService::getProductCost($id_producto, $warehouse_id, $id_variant);
     }
 
     public function reportSales($start_date, $end_date, $sucursal = 0, $biller_id = 0)

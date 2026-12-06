@@ -17,6 +17,7 @@ class Product_Warehouse extends Model
         "qty",
         "blocked_qty",
         "company_id",
+        "cost",
     ];
 
     protected static function boot()

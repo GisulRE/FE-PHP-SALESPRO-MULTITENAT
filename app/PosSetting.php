@@ -54,7 +54,9 @@ class PosSetting extends Model
         "hora_fin_atencion",
         "intervalo_reserva_minutos",
         "keybord_presale",
-        "auto_fill_amount"
+        "auto_fill_amount",
+        "cost_method",
+        "cost_average_days"
     ];
 
     protected static function boot()

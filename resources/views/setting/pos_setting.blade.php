@@ -177,6 +177,21 @@
                                             @if (!isset($lims_pos_setting_data->auto_fill_amount) || $lims_pos_setting_data->auto_fill_amount == 1) checked @endif>
                                         <label class="mt-2"><strong>¿Autocompletar monto total en formas de pago?</strong></label>
                                     </div>
+
+                                    <div class="form-group">
+                                        <label><strong>Método de Costeo de Productos *</strong></label>
+                                        <select name="cost_method" id="cost_method" class="form-control selectpicker">
+                                            <option value="0" {{ (!isset($lims_pos_setting_data->cost_method) || $lims_pos_setting_data->cost_method == 0) ? 'selected' : '' }}>Último Costo de Compra (Por defecto)</option>
+                                            <option value="1" {{ (isset($lims_pos_setting_data->cost_method) && $lims_pos_setting_data->cost_method == 1) ? 'selected' : '' }}>Costo Promedio Ponderado (CPP por Almacén - 4 Decimales)</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="form-group" id="cost_average_days_container" style="{{ (isset($lims_pos_setting_data->cost_method) && $lims_pos_setting_data->cost_method == 1) ? '' : 'display: none;' }}">
+                                        <label><strong>Ventana de Días para Costo Promedio</strong></label>
+                                        <input type="number" name="cost_average_days" id="cost_average_days" class="form-control" min="0" max="3650"
+                                            value="{{ $lims_pos_setting_data->cost_average_days ?? 30 }}">
+                                        <small class="form-text text-muted">Días hacia atrás a considerar para el cálculo del promedio ponderado (predeterminado: 30 días, 0 = histórico completo).</small>
+                                    </div>
                                 </div>
                             </div>
                             <div class="dropdown-divider"></div>
@@ -1450,5 +1465,13 @@
                 },
             });
         });
-    </script>
+    
+        $('select[name="cost_method"]').on('change', function() {
+            if ($(this).val() == '1') {
+                $('#cost_average_days_container').slideDown();
+            } else {
+                $('#cost_average_days_container').slideUp();
+            }
+        });
+</script>
 @endsection

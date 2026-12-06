@@ -860,15 +860,39 @@ class SettingController extends Controller
 
     protected function ensurePosSettingColumnsExist()
     {
-        $addCol = function ($column, $sql) {
+        $addCol = function ($column, $sql, $table = 'pos_setting', $closure = null) {
             try {
-                if (Schema::hasTable('pos_setting') && !Schema::hasColumn('pos_setting', $column)) {
-                    \DB::statement($sql);
+                if (Schema::hasTable($table) && !Schema::hasColumn($table, $column)) {
+                    if ($closure) {
+                        Schema::table($table, $closure);
+                    } else {
+                        \DB::statement($sql);
+                    }
                 }
-            } catch (\Throwable $e) {}
+            } catch (\Throwable $e) {
+                if ($sql) {
+                    try {
+                        \DB::statement($sql);
+                    } catch (\Throwable $t) {}
+                }
+            }
         };
 
-        $addCol('auto_fill_amount', "ALTER TABLE pos_setting ADD COLUMN auto_fill_amount TINYINT(1) NOT NULL DEFAULT 1");
+        $addCol('auto_fill_amount', "ALTER TABLE pos_setting ADD COLUMN auto_fill_amount TINYINT(1) NOT NULL DEFAULT 1", 'pos_setting', function ($table) {
+            $table->tinyInteger('auto_fill_amount')->default(1);
+        });
+
+        $addCol('cost_method', "ALTER TABLE pos_setting ADD COLUMN cost_method TINYINT(1) DEFAULT 0", 'pos_setting', function ($table) {
+            $table->tinyInteger('cost_method')->default(0);
+        });
+
+        $addCol('cost_average_days', "ALTER TABLE pos_setting ADD COLUMN cost_average_days INT DEFAULT 30", 'pos_setting', function ($table) {
+            $table->integer('cost_average_days')->default(30);
+        });
+
+        $addCol('cost', "ALTER TABLE product_warehouse ADD COLUMN cost DOUBLE(15, 4) NULL", 'product_warehouse', function ($table) {
+            $table->double('cost', 15, 4)->nullable();
+        });
     }
 
     public function posSettingStore(Request $request)
@@ -976,6 +1000,14 @@ class SettingController extends Controller
 
         if (Schema::hasColumn('pos_setting', 'auto_fill_amount')) {
             $pos_setting->auto_fill_amount = isset($data['auto_fill_amount']) ? 1 : 0;
+        }
+
+        if (Schema::hasColumn('pos_setting', 'cost_method')) {
+            $pos_setting->cost_method = isset($data['cost_method']) ? (int)$data['cost_method'] : 0;
+        }
+
+        if (Schema::hasColumn('pos_setting', 'cost_average_days')) {
+            $pos_setting->cost_average_days = isset($data['cost_average_days']) ? (int)$data['cost_average_days'] : 30;
         }
 
         $pos_setting->save();

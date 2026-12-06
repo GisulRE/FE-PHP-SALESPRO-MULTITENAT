@@ -496,6 +496,7 @@ class PurchaseController extends Controller
                 $product_purchase['tax'] = $tax[$i];
                 $product_purchase['total'] = $total[$i];
                 ProductPurchase::create($product_purchase);
+                \App\Services\ProductCostService::updateProductCostOnPurchase($id, $data['warehouse_id'], (float)$net_unit_cost[$i]);
                 /* Register Lotes */
                 if ($lotes != null && ($lotes[$i] != null && $lotes[$i] != "")) {
                     $lote_list = json_decode(urldecode($lotes[$i]));
@@ -713,6 +714,7 @@ class PurchaseController extends Controller
                 $product_purchase->tax = number_format((float) $product_tax, 2, '.', '');
                 $product_purchase->total = number_format((float) $total, 2, '.', '');
                 $product_purchase->save();
+                \App\Services\ProductCostService::updateProductCostOnPurchase($product['id'], $data['warehouse_id'], (float)$net_unit_cost);
                 $lims_purchase_data->total_qty += $qty[$key];
                 $lims_purchase_data->total_discount += $discount[$key] * $qty[$key];
                 $lims_purchase_data->total_tax += number_format((float) $product_tax, 2, '.', '');
@@ -884,6 +886,8 @@ class PurchaseController extends Controller
                 $product_purchase->tax = $tax[$key];
                 $product_purchase->total = $total[$key];
                 $product_purchase->save();
+
+                \App\Services\ProductCostService::updateProductCostOnPurchase($pro_id, $data['warehouse_id'], (float)$net_unit_cost[$key]);
 
                 /* Register/Update Lotes*/
                 if ($lotes != null && ($lotes[$key] != null && $lotes[$key] != "")) {
