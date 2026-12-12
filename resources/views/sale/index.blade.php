@@ -725,6 +725,94 @@
         </div>
     </div>
 
+    <!-- Modal Exclusivo Admin: Reenlazar Factura Activa del Libro de Ventas a Nota de Venta -->
+    <div id="reenlazar-factura-modal" tabindex="-1" role="dialog" aria-labelledby="reenlazarFacturaModalLabel" aria-hidden="true"
+        class="modal fade text-left">
+        <div role="document" class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header bg-info text-white">
+                    <h5 id="reenlazarFacturaModalLabel" class="modal-title">
+                        <i class="fa fa-link mr-1"></i> Reenlazar Factura Existente (Solo Admin)
+                    </h5>
+                    <button type="button" data-dismiss="modal" aria-label="Close" class="close text-white">
+                        <span aria-hidden="true"><i class="dripicons-cross"></i></span>
+                    </button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="reenlazar_sale_id" value="">
+
+                    <div class="alert alert-light border mb-3" id="reenlazar-sale-summary">
+                        <div class="row small">
+                            <div class="col-md-4 mb-1">
+                                <strong>Nota de Venta:</strong> <span id="reenlazar_ref">-</span>
+                            </div>
+                            <div class="col-md-4 mb-1">
+                                <strong>Fecha:</strong> <span id="reenlazar_fecha">-</span>
+                            </div>
+                            <div class="col-md-4 mb-1">
+                                <strong>Monto Total:</strong> <span id="reenlazar_monto" class="font-weight-bold text-primary">-</span>
+                            </div>
+                            <div class="col-md-8 mb-0">
+                                <strong>Cliente:</strong> <span id="reenlazar_cliente">-</span>
+                            </div>
+                            <div class="col-md-4 mb-0">
+                                <strong>NIT/CI:</strong> <span id="reenlazar_doc">-</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-center justify-content-between mb-3">
+                        <small class="text-muted mb-2 mb-md-0">
+                            <i class="fa fa-shield text-info mr-1"></i>
+                            Solo se muestran facturas <strong>Activas</strong> con coincidencia exacta de <strong>fecha, cliente, monto</strong> y <strong>sin otra NRV asociada</strong>.
+                        </small>
+                        <div class="form-inline">
+                            <select id="reenlazar_doc_sector" class="form-control form-control-sm mr-2">
+                                <option value="1" selected>Compra/Venta (Sector 1)</option>
+                                <option value="2">Alquiler (Sector 2)</option>
+                                <option value="13">Servicios Básicos (Sector 13)</option>
+                            </select>
+                            <button type="button" id="btn-recargar-candidatas-reenlace" class="btn btn-sm btn-outline-info">
+                                <i class="fa fa-refresh"></i> Buscar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="reenlazar-loading" class="text-center py-4" style="display:none;">
+                        <i class="fa fa-spinner fa-spin fa-2x text-info"></i>
+                        <p class="mt-2 mb-0 text-muted">Consultando facturas activas en Libro de Ventas...</p>
+                    </div>
+
+                    <div id="reenlazar-error" class="alert alert-danger" style="display:none;"></div>
+
+                    <div id="reenlazar-empty" class="alert alert-warning text-center" style="display:none;">
+                        <i class="fa fa-info-circle mr-1"></i>
+                        <span id="reenlazar-empty-text">No se encontraron facturas activas disponibles que coincidan en fecha, cliente y monto.</span>
+                    </div>
+
+                    <div class="table-responsive" id="reenlazar-table-wrap" style="display:none;">
+                        <table class="table table-sm table-bordered table-hover mb-0">
+                            <thead class="thead-light">
+                                <tr>
+                                    <th>N° Factura</th>
+                                    <th>Fecha Emisión</th>
+                                    <th>Cliente / NIT</th>
+                                    <th class="text-right">Monto</th>
+                                    <th>Estado</th>
+                                    <th class="text-center">Acción</th>
+                                </tr>
+                            </thead>
+                            <tbody id="reenlazar-tbody"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cerrar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div id="importSales" tabindex="-1" role="dialog" aria-labelledby="exampleModalLabel" aria-hidden="true"
         class="modal fade text-left">
         <div role="document" class="modal-dialog">
@@ -1817,14 +1905,40 @@
             abrirFormularioEmisionFactura(id, customerId, true, $tr);
         });
 
-        // Ejecución de Emisión de Factura SIAT desde Paso 1
-        $(document).on('click', '#imprimir-next-btn', function() {
+        // Ejecución de Emisión de Factura SIAT desde Paso 1 (con bloqueo anti doble-emisión)
+        var isEmittingInvoice = false;
+        $(document).on('click', '#imprimir-next-btn', function(e) {
+            if (e) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }
+
+            if (isEmittingInvoice) {
+                return false;
+            }
+
+            var razonSocial = ($('#imprimir_sales_razon_social').val() || '').trim();
+            if (!razonSocial || razonSocial.length === 0) {
+                if (typeof Swal !== 'undefined') {
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Campo Requerido',
+                        text: 'El campo "Nombre Fiscal/Razón Social" es obligatorio y no puede estar vacío.'
+                    });
+                } else {
+                    alert('El campo "Nombre Fiscal/Razón Social" es obligatorio y no puede estar vacío.');
+                }
+                $('#imprimir_sales_razon_social').focus();
+                return false;
+            }
+
             var saleId = $('#imprimir_sale_id').val();
             if (!saleId) {
                 alert('No se encontró el id de la venta.');
-                return;
+                return false;
             }
 
+            isEmittingInvoice = true;
             var urlFinalize = '{{ route('sales.finalize-ajax') }}';
             var $btn = $(this);
             var originalBtnHtml = $btn.html();
@@ -1853,6 +1967,7 @@
                 data: formData,
                 dataType: 'json',
                 success: function(fin) {
+                    isEmittingInvoice = false;
                     $btn.prop('disabled', false).html(originalBtnHtml);
                     if (fin && fin.status) {
                         var invoiceUrl = '{{ url("sales/imprimir_factura") }}/' + saleId;
@@ -1869,6 +1984,7 @@
                     }
                 },
                 error: function(xhr) {
+                    isEmittingInvoice = false;
                     $btn.prop('disabled', false).html(originalBtnHtml);
                     var msg = 'Error al contactar con el servicio de facturación.';
                     try { msg = xhr.responseJSON && xhr.responseJSON.message ? xhr.responseJSON.message : msg; } catch (e) {}
@@ -2043,20 +2159,7 @@
             }
         });
 
-        // Validar que Razón Social no esté vacía antes de generar factura
-        $(document).on('click', '#imprimir-next-btn', function(e) {
-            var razonSocial = $('#imprimir_sales_razon_social').val().trim();
-            if (!razonSocial || razonSocial.length === 0) {
-                e.stopImmediatePropagation();
-                Swal.fire({
-                    icon: 'error',
-                    title: 'Campo Requerido',
-                    text: 'El campo "Nombre Fiscal/Razón Social" es obligatorio y no puede estar vacío.'
-                });
-                $('#imprimir_sales_razon_social').focus();
-                return false;
-            }
-        });
+        // La validación de Razón Social ahora se ejecuta dentro del único handler de #imprimir-next-btn arriba.
 
         // Manejar envío de factura por WhatsApp desde modal
         $(document).on('click', '#imprimir-send-whatsapp-btn', function() {
@@ -2231,6 +2334,204 @@
                     });
                     return false;
                 }
+            }
+        });
+
+        // ============================================================
+        // ADMIN: REENLAZAR FACTURA ACTIVA DEL LIBRO DE VENTAS A NRV
+        // ============================================================
+        function escapeHtmlReenlace(str) {
+            return String(str == null ? '' : str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function cargarFacturasCandidatasReenlace(saleId) {
+            var sector = $('#reenlazar_doc_sector').val() || '1';
+            $('#reenlazar-loading').show();
+            $('#reenlazar-error').hide().text('');
+            $('#reenlazar-empty').hide();
+            $('#reenlazar-table-wrap').hide();
+            $('#reenlazar-tbody').empty();
+
+            $.ajax({
+                url: '{{ url("sales") }}/' + encodeURIComponent(saleId) + '/facturas-disponibles-reenlace',
+                type: 'GET',
+                dataType: 'json',
+                data: { documentoSector: sector },
+                success: function(res) {
+                    $('#reenlazar-loading').hide();
+                    if (!res || !res.status) {
+                        $('#reenlazar-error').text((res && res.message) ? res.message : 'No se pudo consultar facturas disponibles.').show();
+                        return;
+                    }
+
+                    if (res.sale) {
+                        $('#reenlazar_ref').text(res.sale.reference_no || '-');
+                        $('#reenlazar_fecha').text(res.sale.date || '-');
+                        $('#reenlazar_monto').text('Bs. ' + parseFloat(res.sale.grand_total || 0).toFixed(2));
+                        $('#reenlazar_cliente').text(res.sale.customer_name || '-');
+                        $('#reenlazar_doc').text(res.sale.customer_doc || 'N/A');
+                    }
+
+                    var facturas = res.facturas || [];
+                    if (facturas.length === 0) {
+                        var totalConsultadas = res.total_consultadas || 0;
+                        $('#reenlazar-empty-text').text(
+                            'No se encontraron facturas activas sin asociar que coincidan en fecha, cliente y monto (' + totalConsultadas + ' facturas revisadas en esa fecha).'
+                        );
+                        $('#reenlazar-empty').show();
+                        return;
+                    }
+
+                    var rowsHtml = '';
+                    $.each(facturas, function(idx, f) {
+                        var cufShort = f.cuf ? (f.cuf.substring(0, 12) + '...' + f.cuf.substring(f.cuf.length - 6)) : '';
+                        rowsHtml += '<tr>'
+                            + '<td><strong>#' + escapeHtmlReenlace(f.numeroFactura) + '</strong><br><small class="text-muted" title="' + escapeHtmlReenlace(f.cuf) + '">CUF: ' + escapeHtmlReenlace(cufShort) + '</small></td>'
+                            + '<td>' + escapeHtmlReenlace(f.fechaEmision) + '</td>'
+                            + '<td>' + escapeHtmlReenlace(f.nombreRazonSocial) + '<br><small class="text-muted">NIT/CI: ' + escapeHtmlReenlace(f.numeroDocumento || 'N/A') + '</small></td>'
+                            + '<td class="text-right font-weight-bold">Bs. ' + parseFloat(f.montoTotal || 0).toFixed(2) + '</td>'
+                            + '<td><span class="badge badge-success">' + escapeHtmlReenlace(f.estado || 'VIGENTE') + '</span></td>'
+                            + '<td class="text-center">'
+                            + '  <button type="button" class="btn btn-sm btn-success btn-confirmar-reenlace" '
+                            + '    data-cuf="' + escapeHtmlReenlace(f.cuf) + '" '
+                            + '    data-nro="' + escapeHtmlReenlace(f.numeroFactura) + '" '
+                            + '    data-sector="' + escapeHtmlReenlace(f.codigoDocumentoSector || sector) + '">'
+                            + '    <i class="fa fa-link"></i> Reenlazar'
+                            + '  </button>'
+                            + '</td>'
+                            + '</tr>';
+                    });
+
+                    $('#reenlazar-tbody').html(rowsHtml);
+                    $('#reenlazar-table-wrap').show();
+                },
+                error: function(xhr) {
+                    $('#reenlazar-loading').hide();
+                    var msg = 'Error al consultar facturas disponibles.';
+                    try {
+                        if (xhr.responseJSON && xhr.responseJSON.message) {
+                            msg = xhr.responseJSON.message;
+                        }
+                    } catch (e) {}
+                    $('#reenlazar-error').text(msg).show();
+                }
+            });
+        }
+
+        $(document).on('click', '.reenlazar-factura-modal', function(e) {
+            e.preventDefault();
+            var $btn = $(this);
+            var saleId = $btn.data('id');
+            var ref = $btn.data('ref') || '';
+
+            $('#reenlazar_sale_id').val(saleId);
+            $('#reenlazar_ref').text(ref || ('#' + saleId));
+            $('#reenlazar_fecha').text('...');
+            $('#reenlazar_monto').text('...');
+            $('#reenlazar_cliente').text('...');
+            $('#reenlazar_doc').text('...');
+            $('#reenlazar_doc_sector').val('1');
+            $('#reenlazar-factura-modal').modal('show');
+            cargarFacturasCandidatasReenlace(saleId);
+        });
+
+        $(document).on('click', '#btn-recargar-candidatas-reenlace', function() {
+            var saleId = $('#reenlazar_sale_id').val();
+            if (saleId) {
+                cargarFacturasCandidatasReenlace(saleId);
+            }
+        });
+
+        $(document).on('change', '#reenlazar_doc_sector', function() {
+            var saleId = $('#reenlazar_sale_id').val();
+            if (saleId) {
+                cargarFacturasCandidatasReenlace(saleId);
+            }
+        });
+
+        $(document).on('click', '.btn-confirmar-reenlace', function() {
+            var $btn = $(this);
+            var saleId = $('#reenlazar_sale_id').val();
+            var ref = $('#reenlazar_ref').text();
+            var cuf = $btn.data('cuf');
+            var nro = $btn.data('nro');
+            var sector = $btn.data('sector') || $('#reenlazar_doc_sector').val() || '1';
+
+            function ejecutarReenlace() {
+                $btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Enlazando...');
+                $.ajax({
+                    url: '{{ url("sales") }}/' + encodeURIComponent(saleId) + '/reenlazar-factura',
+                    type: 'POST',
+                    headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
+                    dataType: 'json',
+                    data: {
+                        cuf: cuf,
+                        documentoSector: sector
+                    },
+                    success: function(res) {
+                        if (res && res.status) {
+                            $('#reenlazar-factura-modal').modal('hide');
+                            if (typeof Swal !== 'undefined') {
+                                Swal.fire({
+                                    icon: 'success',
+                                    title: 'Factura Re-enlazada',
+                                    text: res.message || ('Factura #' + nro + ' asociada correctamente a ' + ref)
+                                });
+                            } else {
+                                alert(res.message || ('Factura #' + nro + ' asociada correctamente a ' + ref));
+                            }
+                            if ($.fn.DataTable.isDataTable('#sale-table')) {
+                                $('#sale-table').DataTable().ajax.reload(null, false);
+                            }
+                        } else {
+                            $btn.prop('disabled', false).html('<i class="fa fa-link"></i> Reenlazar');
+                            var errMsg = (res && res.message) ? res.message : 'No se pudo reenlazar la factura.';
+                            if (typeof Swal !== 'undefined') {
+                                Swal.fire({ icon: 'error', title: 'Error', text: errMsg });
+                            } else {
+                                alert(errMsg);
+                            }
+                        }
+                    },
+                    error: function(xhr) {
+                        $btn.prop('disabled', false).html('<i class="fa fa-link"></i> Reenlazar');
+                        var errMsg = 'Error al reenlazar la factura.';
+                        try {
+                            if (xhr.responseJSON && xhr.responseJSON.message) {
+                                errMsg = xhr.responseJSON.message;
+                            }
+                        } catch (e) {}
+                        if (typeof Swal !== 'undefined') {
+                            Swal.fire({ icon: 'error', title: 'Error', text: errMsg });
+                        } else {
+                            alert(errMsg);
+                        }
+                    }
+                });
+            }
+
+            if (typeof Swal !== 'undefined') {
+                Swal.fire({
+                    icon: 'question',
+                    title: '¿Confirmar re-enlace?',
+                    html: 'Se asociará la <strong>Factura #' + escapeHtmlReenlace(nro) + '</strong> a la Nota de Venta <strong>' + escapeHtmlReenlace(ref) + '</strong>.',
+                    showCancelButton: true,
+                    confirmButtonColor: '#28a745',
+                    cancelButtonColor: '#6c757d',
+                    confirmButtonText: 'Sí, reenlazar',
+                    cancelButtonText: 'Cancelar'
+                }).then(function(result) {
+                    if (result.isConfirmed) {
+                        ejecutarReenlace();
+                    }
+                });
+            } else if (confirm('¿Confirmar re-enlace de Factura #' + nro + ' a ' + ref + '?')) {
+                ejecutarReenlace();
             }
         });
 

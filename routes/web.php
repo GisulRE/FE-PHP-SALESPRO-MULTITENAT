@@ -328,6 +328,8 @@ Route::group(['middleware' => ['auth', 'active']], function () {
 	Route::post('sales/send-invoice-whatsapp', 'SaleController@sendInvoiceWhatsApp')->name('sales.send-invoice-whatsapp');
 	Route::post('sales/store-ajax', 'SaleController@storeAjax')->name('sales.store-ajax');
 	Route::post('sales/finalize-ajax', 'SaleController@finalizeAjax')->name('sales.finalize-ajax');
+	Route::get('sales/{id}/facturas-disponibles-reenlace', 'SaleController@getFacturasDisponiblesReenlace')->name('sales.facturas-disponibles-reenlace');
+	Route::post('sales/{id}/reenlazar-factura', 'SaleController@reenlazarFactura')->name('sales.reenlazar-factura');
 	Route::get('sales/recent-sales-ajax', 'SaleController@getRecentSalesAjax')->name('sales.recent-sales-ajax');
 	Route::get('pos', 'SaleController@posSale')->name('sale.pos');
 	Route::get('pos-v2', 'SaleController@posSaleV2')->name('sale.pos-v2');

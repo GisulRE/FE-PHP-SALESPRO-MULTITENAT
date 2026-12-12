@@ -274,6 +274,7 @@ class SaleController extends Controller
                 ->get();
         }
         $data = array();
+        $isAdminUser = $this->isAdminUser(Auth::user());
         if (!empty($sales)) {
             foreach ($sales as $key => $sale) {
                 $nestedData['id'] = $sale->id;
@@ -449,6 +450,12 @@ class SaleController extends Controller
                             '<li>
                             <button type="button" class="refacturar-modal btn btn-link" data-id="' . $sale->id . '" data-customer-id="' . $sale->customer_id . '"><i class="fa fa-refresh"></i> Re-Facturar</button>
                         </li>';
+                        if ($isAdminUser) {
+                            $nestedData['options'] .=
+                                '<li>
+                                <button type="button" class="reenlazar-factura-modal btn btn-link text-info" data-id="' . $sale->id . '" data-ref="' . e($sale->reference_no) . '"><i class="fa fa-link"></i> Reenlazar Factura (Admin)</button>
+                            </li>';
+                        }
                     } else {
                         // Vigente, Contingencia, Masivo: mostrar botón imprimir (solo ver/imprimir existente)
                         $nestedData['options'] .=
@@ -483,6 +490,12 @@ class SaleController extends Controller
                         '<li>
                         <button type="button" class="facturar-venta-modal btn btn-link" data-id="' . $sale->id . '" data-customer-id="' . $sale->customer_id . '"><i class="fa fa-file-text-o"></i> ' . 'Facturar Venta' . '</button>
                     </li>';
+                    if ($isAdminUser) {
+                        $nestedData['options'] .=
+                            '<li>
+                            <button type="button" class="reenlazar-factura-modal btn btn-link text-info" data-id="' . $sale->id . '" data-ref="' . e($sale->reference_no) . '"><i class="fa fa-link"></i> Reenlazar Factura (Admin)</button>
+                        </li>';
+                    }
 
                     if (in_array("sales-delete", $req_permissions)) {
                         $nestedData['options'] .= '<form action="' . route('sales.destroy', $sale->id) . '" method="POST" style="display:inline">' . csrf_field() . method_field('DELETE') . '
@@ -2064,10 +2077,45 @@ class SaleController extends Controller
      */
     public function finalizeAjax(Request $request)
     {
-        try {
-            \DB::beginTransaction();
+        $sale_id = $request->input('sale_id');
+        if (!$sale_id) {
+            return response()->json(['status' => false, 'message' => 'sale_id requerido']);
+        }
 
-            $sale_id = $request->input('sale_id');
+        // Lock atómico por venta para impedir doble emisión concurrente (doble clic / doble petición)
+        $lock = \Illuminate\Support\Facades\Cache::lock('siat_finalize_sale_' . $sale_id, 30);
+        if (!$lock->get()) {
+            Log::warning('POS finalizeAjax: emisión duplicada bloqueada por lock concurrente', [
+                'sale_id' => $sale_id,
+                'user_id' => optional(Auth::user())->id,
+            ]);
+            return response()->json([
+                'status' => false,
+                'message' => 'Ya existe una emisión de factura en curso para esta venta. Espere unos segundos y actualice la tabla.',
+            ], 409);
+        }
+
+        try {
+            // Verificar si la venta YA tiene una factura vigente/activa para evitar duplicados en SIAT
+            $existingInvoice = CustomerSale::where('sale_id', $sale_id)->first();
+            if ($existingInvoice) {
+                $estadoExistente = strtoupper(trim((string) ($existingInvoice->estado_factura ?? '')));
+                $estadosReemitibles = ['', 'ANULADO', 'RECHAZADA', 'RECHAZADA NO VALIDA', 'ERROR'];
+                if (!in_array($estadoExistente, $estadosReemitibles, true) && (!empty($existingInvoice->cuf) || !empty($existingInvoice->nro_factura))) {
+                    Log::warning('POS finalizeAjax: intento de emitir factura sobre venta ya facturada', [
+                        'sale_id' => $sale_id,
+                        'nro_factura' => $existingInvoice->nro_factura,
+                        'cuf' => $existingInvoice->cuf,
+                        'estado_factura' => $estadoExistente,
+                    ]);
+                    return response()->json([
+                        'status' => false,
+                        'message' => 'Esta venta ya cuenta con una factura activa (#' . ($existingInvoice->nro_factura ?? 'N/A') . ' - ' . $estadoExistente . '). No se puede emitir dos veces.',
+                    ], 409);
+                }
+            }
+
+            \DB::beginTransaction();
 
             // Asegurar que exista token SIAT antes de emitir la factura
             if (empty(session('token_siat')) || !session('auth_siat', false)) {
@@ -2383,6 +2431,8 @@ class SaleController extends Controller
                 'trace' => $e->getTraceAsString(),
             ]);
             return response()->json(['status' => false, 'message' => 'Error: ' . $e->getMessage()]);
+        } finally {
+            optional($lock)->release();
         }
     }
 
@@ -7188,6 +7238,389 @@ class SaleController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Error al procesar la solicitud: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Determina si el usuario autenticado tiene rol de Administrador.
+     */
+    protected function isAdminUser($user)
+    {
+        if (!$user) {
+            return false;
+        }
+        if ((int) $user->role_id <= 2) {
+            return true;
+        }
+        $role = $user->role_id ? Role::find($user->role_id) : null;
+        if ($role && in_array(strtolower(trim((string) ($role->name ?? ''))), ['admin', 'superadmin', 'administrador', 'propietario', 'owner'], true)) {
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Normaliza texto para comparación tolerante (espacios/mayúsculas).
+     */
+    protected function normalizarTextoComparacion($texto)
+    {
+        $texto = mb_strtolower(trim((string) $texto), 'UTF-8');
+        return preg_replace('/\s+/', ' ', $texto);
+    }
+
+    /**
+     * Extrae fecha YYYY-MM-DD desde fechaEmision devuelta por SIAT.
+     */
+    protected function extraerFechaIsoFactura($fechaRaw)
+    {
+        $fechaRaw = trim((string) $fechaRaw);
+        if ($fechaRaw === '') {
+            return null;
+        }
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})/', $fechaRaw, $m)) {
+            return $m[1];
+        }
+        if (preg_match('/^(\d{2})\/(\d{2})\/(\d{4})/', $fechaRaw, $m)) {
+            return $m[3] . '-' . $m[2] . '-' . $m[1];
+        }
+        $ts = strtotime($fechaRaw);
+        return $ts ? date('Y-m-d', $ts) : null;
+    }
+
+    /**
+     * Consulta y filtra facturas ACTIVAS del Libro de Ventas que coinciden en fecha, cliente, monto
+     * y que NO están asociadas a ninguna otra Nota de Venta (NRV).
+     */
+    protected function buscarFacturasCandidatasReenlace(Sale $sale, $documentoSector = 1)
+    {
+        $saleDateRaw = $sale->date_sell ?: $sale->created_at;
+        $saleDate = date('Y-m-d', strtotime((string) $saleDateRaw));
+        $saleTotal = round((float) $sale->grand_total, 2);
+
+        $customer = $sale->customer;
+        $biller = $sale->biller;
+
+        $sucursal = ($biller && $biller->sucursal !== null) ? (string) $biller->sucursal : '0';
+        $puntoVenta = ($biller && $biller->punto_venta_siat !== null) ? (string) $biller->punto_venta_siat : '0';
+
+        // Asegurar token SIAT
+        if (empty(session('token_siat')) || !session('auth_siat', false)) {
+            try {
+                $this->getToken();
+            } catch (\Throwable $e) {
+                // Continuar; buscarFacturasxLibro reportará si falta token
+            }
+        }
+
+        $dataFilter = [
+            'numeroFactura' => 0,
+            'documentoSector' => (string) $documentoSector,
+            'fechaInc' => $saleDate,
+            'fechaFin' => $saleDate,
+            'opcion' => 'razonSocial',
+            'puntoVenta' => $puntoVenta,
+            'sucursal' => $sucursal,
+            'estadoFactura' => 'A',
+            'pagina' => 0,
+            'fila' => 100,
+            'valor' => '',
+            'cuf' => '',
+        ];
+
+        $resultado = $this->buscarFacturasxLibro($dataFilter);
+        if (empty($resultado['status'])) {
+            return [
+                'status' => false,
+                'message' => $resultado['mensaje'] ?? 'No se pudo consultar el Libro de Ventas en SIAT.',
+                'facturas' => [],
+                'total_consultadas' => 0,
+                'sale_date' => $saleDate,
+                'sale_total' => $saleTotal,
+            ];
+        }
+
+        $facturasLibro = is_array($resultado['facturas'] ?? null) ? $resultado['facturas'] : [];
+
+        // CUFs ya enlazados a cualquier otra NRV con factura activa (no ANULADO)
+        $cufsEnlazados = CustomerSale::whereNotNull('cuf')
+            ->where('cuf', '!=', '')
+            ->where('sale_id', '!=', $sale->id)
+            ->where(function ($q) {
+                $q->whereNull('estado_factura')
+                    ->orWhere('estado_factura', '!=', 'ANULADO');
+            })
+            ->pluck('sale_id', 'cuf')
+            ->toArray();
+
+        // Datos del cliente de la venta para comparación estricta
+        $customerDoc = preg_replace('/[^a-zA-Z0-9]/', '', trim((string) ($customer->valor_documento ?? '')));
+        $customerNameNorm = $this->normalizarTextoComparacion($customer->name ?? '');
+        $customerCodFijo = trim((string) ($customer->codigofijo ?? ''));
+        $customerIdStr = $customer ? (string) $customer->id : '';
+
+        $candidatas = [];
+        foreach ($facturasLibro as $inv) {
+            $estadoUpper = strtoupper(trim((string) ($inv['estado'] ?? '')));
+            if ($estadoUpper !== 'A') {
+                continue;
+            }
+
+            $cuf = trim((string) ($inv['cuf'] ?? ''));
+            if ($cuf === '' || isset($cufsEnlazados[$cuf])) {
+                continue;
+            }
+
+            // 1. Validar fecha exacta
+            $invDate = $this->extraerFechaIsoFactura($inv['fechaEmision'] ?? '');
+            if ($invDate !== $saleDate) {
+                continue;
+            }
+
+            // 2. Validar monto exacto
+            $invTotalRaw = str_replace(',', '', (string) ($inv['montoTotal'] ?? 0));
+            $invTotal = round((float) $invTotalRaw, 2);
+            if (abs($invTotal - $saleTotal) >= 0.01) {
+                continue;
+            }
+
+            // 3. Validar cliente (NIT/CI, código cliente o razón social)
+            $invDoc = preg_replace('/[^a-zA-Z0-9]/', '', trim((string) ($inv['numeroDocumento'] ?? '')));
+            $invCodCliente = trim((string) ($inv['codigoCliente'] ?? ''));
+            $invRazonRaw = trim((string) ($inv['nombreRazonSocial'] ?? ''));
+            // Si viene con pipes tipo "ERLINDA RIBERA|1578|", tomar el nombre base
+            if (strpos($invRazonRaw, '|') !== false) {
+                $invRazonBase = explode('|', $invRazonRaw)[0];
+            } else {
+                $invRazonBase = $invRazonRaw;
+            }
+            $invRazonNorm = $this->normalizarTextoComparacion($invRazonBase);
+
+            $matchDoc = ($customerDoc !== '' && $customerDoc !== '0' && $invDoc !== '' && strcasecmp($customerDoc, $invDoc) === 0);
+            $matchCod = ($invCodCliente !== '' && (($customerCodFijo !== '' && $invCodCliente === $customerCodFijo) || ($customerIdStr !== '' && $invCodCliente === $customerIdStr)));
+            $matchName = ($customerNameNorm !== '' && $invRazonNorm !== '' && $customerNameNorm === $invRazonNorm);
+
+            if (!$matchDoc && !$matchCod && !$matchName) {
+                continue;
+            }
+
+            $rawOnline = $inv['online'] ?? null;
+            $codigoRecepcionRaw = trim((string) ($inv['codigo_recepcion'] ?? ''));
+            $isOnline = ($rawOnline === null)
+                ? (strtoupper($codigoRecepcionRaw) !== 'CONTINGENCIA')
+                : filter_var($rawOnline, FILTER_VALIDATE_BOOLEAN);
+
+            $candidatas[] = [
+                'numeroFactura' => $inv['numeroFactura'] ?? null,
+                'cuf' => $cuf,
+                'fechaEmision' => $inv['fechaEmision'] ?? $saleDate,
+                'fechaIso' => $invDate,
+                'numeroDocumento' => $inv['numeroDocumento'] ?? '',
+                'complemento' => $inv['complemento'] ?? null,
+                'nombreRazonSocial' => $invRazonBase,
+                'codigoCliente' => $invCodCliente,
+                'montoTotal' => $invTotal,
+                'codigoDocumentoSector' => (int) ($inv['codigoDocumentoSector'] ?? $documentoSector),
+                'codigoSucursal' => (int) ($inv['codigoSucursal'] ?? $sucursal),
+                'codigoPuntoVenta' => (int) ($inv['codigoPuntoVenta'] ?? $puntoVenta),
+                'codigo_recepcion' => $codigoRecepcionRaw,
+                'online' => $isOnline,
+                'estado' => $isOnline ? 'VIGENTE' : 'CONTINGENCIA',
+            ];
+        }
+
+        return [
+            'status' => true,
+            'facturas' => $candidatas,
+            'total_consultadas' => count($facturasLibro),
+            'sale_date' => $saleDate,
+            'sale_total' => $saleTotal,
+        ];
+    }
+
+    /**
+     * [ADMIN] Lista facturas activas del Libro de Ventas elegibles para reenlazar a una Nota de Venta.
+     */
+    public function getFacturasDisponiblesReenlace(Request $request, $id)
+    {
+        if (!$this->isAdminUser(Auth::user())) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Acceso denegado. Esta opción es exclusiva para Administradores.',
+            ], 403);
+        }
+
+        $sale = Sale::with(['customer', 'biller', 'customerSale'])->find($id);
+        if (!$sale) {
+            return response()->json(['status' => false, 'message' => 'Nota de venta no encontrada.'], 404);
+        }
+
+        // Validar que la NRV no tenga ya una factura vigente
+        $ventaFacturada = $sale->customerSale;
+        if ($ventaFacturada) {
+            $estadoActual = strtoupper(trim((string) ($ventaFacturada->estado_factura ?? '')));
+            if (!in_array($estadoActual, ['', 'ANULADO', 'RECHAZADA', 'RECHAZADA NO VALIDA', 'ERROR'], true) && (!empty($ventaFacturada->cuf) || !empty($ventaFacturada->nro_factura))) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Esta venta ya tiene una factura activa enlazada (#' . ($ventaFacturada->nro_factura ?? 'N/A') . ').',
+                ], 422);
+            }
+        }
+
+        $documentoSector = (int) $request->query('documentoSector', 1);
+        if (!in_array($documentoSector, [1, 2, 13], true)) {
+            $documentoSector = 1;
+        }
+
+        $res = $this->buscarFacturasCandidatasReenlace($sale, $documentoSector);
+        if (!$res['status']) {
+            return response()->json($res, 502);
+        }
+
+        return response()->json([
+            'status' => true,
+            'sale' => [
+                'id' => $sale->id,
+                'reference_no' => $sale->reference_no,
+                'date' => $res['sale_date'],
+                'grand_total' => $res['sale_total'],
+                'customer_name' => optional($sale->customer)->name ?? 'Sin cliente',
+                'customer_doc' => optional($sale->customer)->valor_documento ?? '',
+                'biller_name' => optional($sale->biller)->name ?? 'N/A',
+            ],
+            'facturas' => $res['facturas'],
+            'total_consultadas' => $res['total_consultadas'],
+        ]);
+    }
+
+    /**
+     * [ADMIN] Reenlaza una factura activa y disponible (del Libro de Ventas) a una Nota de Venta sin factura.
+     */
+    public function reenlazarFactura(Request $request, $id)
+    {
+        if (!$this->isAdminUser(Auth::user())) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Acceso denegado. Esta opción es exclusiva para Administradores.',
+            ], 403);
+        }
+
+        $cuf = trim((string) $request->input('cuf', ''));
+        $documentoSector = (int) $request->input('documentoSector', 1);
+        if ($cuf === '') {
+            return response()->json(['status' => false, 'message' => 'Debe seleccionar una factura (CUF requerido).'], 422);
+        }
+
+        $sale = Sale::with(['customer', 'biller', 'customerSale'])->find($id);
+        if (!$sale) {
+            return response()->json(['status' => false, 'message' => 'Nota de venta no encontrada.'], 404);
+        }
+
+        // Re-validar que la NRV no tenga ya una factura vigente
+        $ventaFacturada = $sale->customerSale;
+        if ($ventaFacturada) {
+            $estadoActual = strtoupper(trim((string) ($ventaFacturada->estado_factura ?? '')));
+            if (!in_array($estadoActual, ['', 'ANULADO', 'RECHAZADA', 'RECHAZADA NO VALIDA', 'ERROR'], true) && (!empty($ventaFacturada->cuf) || !empty($ventaFacturada->nro_factura))) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Esta venta ya tiene una factura activa enlazada (#' . ($ventaFacturada->nro_factura ?? 'N/A') . ').',
+                ], 422);
+            }
+        }
+
+        // Re-validar contra el servidor SIAT todas las condiciones (fecha, cliente, monto, estado activo, no enlazada a otra NRV)
+        $res = $this->buscarFacturasCandidatasReenlace($sale, $documentoSector);
+        if (!$res['status']) {
+            return response()->json(['status' => false, 'message' => $res['message']], 502);
+        }
+
+        $facturaElegida = null;
+        foreach ($res['facturas'] as $cand) {
+            if ($cand['cuf'] === $cuf) {
+                $facturaElegida = $cand;
+                break;
+            }
+        }
+
+        if (!$facturaElegida) {
+            return response()->json([
+                'status' => false,
+                'message' => 'La factura seleccionada no cumple con todas las validaciones (fecha, cliente, monto, estado activo y sin asociación a otra NRV).',
+            ], 422);
+        }
+
+        // Verificación final de concurrencia: asegurar que el CUF no haya sido asociado a otra NRV
+        $yaAsociada = CustomerSale::where('cuf', $cuf)
+            ->where('sale_id', '!=', $sale->id)
+            ->where(function ($q) {
+                $q->whereNull('estado_factura')
+                    ->orWhere('estado_factura', '!=', 'ANULADO');
+            })
+            ->first();
+
+        if ($yaAsociada) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Esta factura ya se encuentra asociada a otra Nota de Venta (sale_id #' . $yaAsociada->sale_id . ').',
+            ], 409);
+        }
+
+        try {
+            \DB::transaction(function () use ($sale, $facturaElegida) {
+                $customer = $sale->customer;
+                $user = Auth::user();
+
+                $datosEnlace = [
+                    'sale_id' => $sale->id,
+                    'customer_id' => $sale->customer_id,
+                    'codigofijo' => $facturaElegida['codigoCliente'] !== '' ? $facturaElegida['codigoCliente'] : (optional($customer)->codigofijo ?? $sale->customer_id),
+                    'razon_social' => $facturaElegida['nombreRazonSocial'] !== '' ? $facturaElegida['nombreRazonSocial'] : (optional($customer)->name ?? ''),
+                    'email' => optional($customer)->email ?? '',
+                    'tipo_documento' => optional($customer)->tipo_documento ?? 1,
+                    'valor_documento' => $facturaElegida['numeroDocumento'] !== '' ? $facturaElegida['numeroDocumento'] : (optional($customer)->valor_documento ?? '0'),
+                    'complemento_documento' => $facturaElegida['complemento'] ?? optional($customer)->complemento_documento,
+                    'nro_factura' => $facturaElegida['numeroFactura'],
+                    'codigo_recepcion' => $facturaElegida['codigo_recepcion'] ?? '',
+                    'cuf' => $facturaElegida['cuf'],
+                    'estado_factura' => $facturaElegida['estado'],
+                    'sucursal' => $facturaElegida['codigoSucursal'],
+                    'codigo_punto_venta' => $facturaElegida['codigoPuntoVenta'],
+                    'codigo_documento_sector' => $facturaElegida['codigoDocumentoSector'],
+                    'usuario' => $user ? $user->name : 'admin',
+                ];
+
+                $existente = CustomerSale::where('sale_id', $sale->id)->first();
+                if ($existente) {
+                    $existente->update($datosEnlace);
+                } else {
+                    CustomerSale::create($datosEnlace);
+                }
+            });
+
+            Log::info('ADMIN REENLACE FACTURA: Factura re-enlazada exitosamente a Nota de Venta', [
+                'admin_user_id' => optional(Auth::user())->id,
+                'admin_user_name' => optional(Auth::user())->name,
+                'sale_id' => $sale->id,
+                'reference_no' => $sale->reference_no,
+                'nro_factura' => $facturaElegida['numeroFactura'],
+                'cuf' => $facturaElegida['cuf'],
+                'monto' => $facturaElegida['montoTotal'],
+                'fecha' => $facturaElegida['fechaEmision'],
+            ]);
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Factura #' . $facturaElegida['numeroFactura'] . ' re-enlazada exitosamente a ' . $sale->reference_no . '.',
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('ADMIN REENLACE FACTURA: Error al guardar enlace', [
+                'sale_id' => $sale->id,
+                'cuf' => $cuf,
+                'error' => $e->getMessage(),
+            ]);
+            return response()->json([
+                'status' => false,
+                'message' => 'Error al reenlazar la factura: ' . $e->getMessage(),
             ], 500);
         }
     }
