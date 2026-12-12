@@ -4857,9 +4857,10 @@
                 }
 
                 // Validar datos de facturación (nominatividad)
-                var valDoc = $('input[name="sales_valor_documento"]').val();
-                var razonSocial = $('input[name="sales_razon_social"]').val();
-                var casoEsp = $('select[name="sales_caso_especial"]').val() || $('input[name="sales_caso_especial_hidden"]').val();
+                var valDoc = $.trim($('input[name="sales_valor_documento"]').val() || '');
+                var razonSocial = $.trim($('input[name="sales_razon_social"]').val() || '');
+                var casoEsp = parseInt($('select[name="sales_caso_especial"]').val() || $('input[name="sales_caso_especial_hidden"]').val() || 1, 10);
+                var tipoDocStep2 = parseInt($('select[name="sales_tipo_documento"]').val() || $('input[name="sales_tipo_documento_hidden"]').val() || 0, 10);
 
                 if ((!valDoc || !razonSocial) && casoEsp != 4) { // 4 = ventas menores
                     Swal.fire({
@@ -4869,6 +4870,26 @@
                     });
                     $('input[name="sales_valor_documento"]').focus();
                     return;
+                }
+
+                // Validación obligatoria de NIT en SIAT (en modo Online) antes de emitir factura
+                var esModoOnline = !$('#toggle-event-mode').length || $('#toggle-event-mode').is(':checked');
+                if (esModoOnline && tipoDocStep2 === 5 && casoEsp === 1 && typeof sales_consultarNIT === 'function') {
+                    var nitState = window.__salesNitValidationState;
+                    if (!nitState || nitState.nit !== valDoc || nitState.valid !== true) {
+                        nitState = sales_consultarNIT();
+                    }
+                    if (!nitState || nitState.valid !== true) {
+                        var detalleNit = (nitState && nitState.descripcion) ? nitState.descripcion : 'NIT INEXISTENTE O INVÁLIDO';
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'NIT No Válido en SIAT',
+                            html: 'El NIT <strong>' + $('<div>').text(valDoc).html() + '</strong> no es válido en Impuestos Nacionales (<strong>' + $('<div>').text(detalleNit).html() + '</strong>).<br><br>Por favor avise al cliente para verificar su NIT o cambie el tipo de documento antes de facturar.',
+                            confirmButtonText: 'Entendido'
+                        });
+                        $('input[name="sales_valor_documento"]').focus();
+                        return;
+                    }
                 }
 
                 // Ejecutar grabado de venta y emisión de factura SIAT de forma atómica y rápida al final

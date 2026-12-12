@@ -1941,6 +1941,33 @@ class SaleController extends Controller
                             return redirect('sales/gen_invoice/' . $lims_sale_data->id)->with('message', $message);
                         }
                     } else {
+                        // Validación obligatoria de NIT en SIAT antes de emitir factura en línea
+                        if ((int) ($obj_cliente->tipo_documento ?? 0) === 5 && (int) ($obj_cliente->tipo_caso_especial ?? 1) === 1) {
+                            $nitCheck = $this->validarNitEnSiatObligatorio($obj_cliente->valor_documento ?? '');
+                            if (!$nitCheck['valid']) {
+                                Log::warning('POS store: emisión bloqueada por NIT inválido en SIAT', [
+                                    'sale_id' => $lims_sale_data->id,
+                                    'nit' => $obj_cliente->valor_documento,
+                                    'codigo' => $nitCheck['codigo'],
+                                    'descripcion' => $nitCheck['descripcion'],
+                                ]);
+                                $obj_cliente->delete();
+                                \DB::rollback();
+                                if ($is_ajax) {
+                                    return response()->json([
+                                        'status' => false,
+                                        'nit_invalido' => true,
+                                        'message' => $nitCheck['message'],
+                                    ], 422);
+                                }
+                                return redirect()->back()->with('not_permitted', $nitCheck['message']);
+                            }
+                            if ((int) $obj_cliente->codigo_excepcion !== 0) {
+                                $obj_cliente->codigo_excepcion = 0;
+                                $obj_cliente->save();
+                            }
+                        }
+
                         // Procedemos a llamar la funcion, para generar la factura
                         if ($obj_cliente->codigo_documento_sector == 1) {
                             // Toggle por Ajustes -> POS -> "CUFD Centralizado"
@@ -2362,6 +2389,30 @@ class SaleController extends Controller
                     $respuesta = $this->generarFacturaAlquilerOffline($sale_id, 1);
                 }
             } else {
+                // Validación obligatoria de NIT en SIAT antes de emitir factura en línea
+                if ((int) ($obj_cliente->tipo_documento ?? 0) === 5 && (int) ($obj_cliente->tipo_caso_especial ?? 1) === 1) {
+                    $nitCheck = $this->validarNitEnSiatObligatorio($obj_cliente->valor_documento ?? '');
+                    if (!$nitCheck['valid']) {
+                        Log::warning('POS finalizeAjax: emisión bloqueada por NIT inválido en SIAT', [
+                            'sale_id' => $sale_id,
+                            'nit' => $obj_cliente->valor_documento,
+                            'codigo' => $nitCheck['codigo'],
+                            'descripcion' => $nitCheck['descripcion'],
+                        ]);
+                        $obj_cliente->delete();
+                        \DB::rollback();
+                        return response()->json([
+                            'status' => false,
+                            'nit_invalido' => true,
+                            'message' => $nitCheck['message'],
+                        ], 422);
+                    }
+                    if ((int) $obj_cliente->codigo_excepcion !== 0) {
+                        $obj_cliente->codigo_excepcion = 0;
+                        $obj_cliente->save();
+                    }
+                }
+
                 $lims_pos_setting_data = PosSetting::latest()->first();
                 Log::info('POS finalizeAjax: generación en modo normal', [
                     'sale_id' => $sale_id,
@@ -7239,6 +7290,71 @@ class SaleController extends Controller
                 'success' => false,
                 'message' => 'Error al procesar la solicitud: ' . $e->getMessage(),
             ], 500);
+        }
+    }
+
+    /**
+     * Valida obligatoriamente un NIT contra SIAT (verifica.nit).
+     * Solo se considera válido cuando SIAT devuelve código 986 (NIT ACTIVO).
+     */
+    protected function validarNitEnSiatObligatorio($nit)
+    {
+        $nitClean = trim((string) $nit);
+        if ($nitClean === '' || !ctype_digit($nitClean)) {
+            return [
+                'valid' => false,
+                'codigo' => null,
+                'descripcion' => 'NIT vacío o formato inválido',
+                'message' => 'Debe ingresar un número de NIT válido (solo dígitos) para emitir factura con tipo de documento NIT.',
+            ];
+        }
+
+        try {
+            if (empty(session('token_siat')) || !session('auth_siat', false)) {
+                $this->getToken();
+            }
+
+            $response = $this->getResponseNIT($nitClean);
+            if (is_array($response) && !empty($response['MENSAJES']) && is_array($response['MENSAJES'])) {
+                $firstMsg = reset($response['MENSAJES']);
+                $codigo = isset($firstMsg['codigo']) ? (int) $firstMsg['codigo'] : null;
+                $descripcion = trim((string) ($firstMsg['descripcion'] ?? ''));
+
+                if ($codigo === 986) {
+                    return [
+                        'valid' => true,
+                        'codigo' => 986,
+                        'descripcion' => $descripcion !== '' ? $descripcion : 'NIT ACTIVO',
+                        'message' => 'NIT válido en SIAT.',
+                    ];
+                }
+
+                $detalle = $descripcion !== '' ? $descripcion : ('Código SIAT ' . ($codigo ?? 'desconocido'));
+                return [
+                    'valid' => false,
+                    'codigo' => $codigo,
+                    'descripcion' => $detalle,
+                    'message' => 'El NIT ' . $nitClean . ' no es válido en SIAT (' . $detalle . '). Avise al cliente para corregir el NIT o cambie el tipo de documento antes de facturar.',
+                ];
+            }
+
+            return [
+                'valid' => false,
+                'codigo' => null,
+                'descripcion' => 'Sin respuesta de SIAT',
+                'message' => 'No se pudo validar el NIT ' . $nitClean . ' en SIAT (sin respuesta del servicio). Intente nuevamente antes de facturar.',
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Error validando NIT obligatorio en SIAT', [
+                'nit' => $nitClean,
+                'error' => $e->getMessage(),
+            ]);
+            return [
+                'valid' => false,
+                'codigo' => null,
+                'descripcion' => $e->getMessage(),
+                'message' => 'No se pudo validar el NIT ' . $nitClean . ' en SIAT. Intente nuevamente antes de facturar.',
+            ];
         }
     }
 

@@ -1938,59 +1938,140 @@
                 return false;
             }
 
-            isEmittingInvoice = true;
+            var tipoDocModal = parseInt($('select[name="sales_tipo_documento"]').val() || $('#imprimir_sales_tipo_documento_id').val() || 0, 10);
+            var casoEspModal = parseInt($('select[name="sales_caso_especial"]').val() || '1', 10);
+            var valorDocModal = $.trim($('input[name="sales_valor_documento"]').val() || '');
+
             var urlFinalize = '{{ route('sales.finalize-ajax') }}';
             var $btn = $(this);
             var originalBtnHtml = $btn.html();
-            $btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Emitiendo Factura SIAT...');
 
-            var formData = {
-                sale_id: saleId,
-                sales_razon_social: $('input[name="sales_razon_social"]').val(),
-                sales_email: $('input[name="sales_email"]').val(),
-                sales_tipo_documento: $('select[name="sales_tipo_documento"]').val() || $('#imprimir_sales_tipo_documento_id').val(),
-                sales_valor_documento: $('input[name="sales_valor_documento"]').val(),
-                sales_complemento_documento: $('input[name="sales_complemento_documento"]').val(),
-                codigo_fijo: $('input[name="codigo_fijo"]').val(),
-                sales_caso_especial: $('select[name="sales_caso_especial"]').val() || '1',
-                tipo_factura: $('select[name="tipo_factura"]').val() || '1',
-                bandera_factura_hidden: '1',
-                bandera_codigo_documento_sector_hidden: '1',
-                nro_factura_manual: $('input[name="nro_factura_manual"]').val(),
-                fecha_manual: $('input[name="fecha_manual"]').val()
-            };
+            function enviarEmisionFacturaAjax() {
+                $btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Emitiendo Factura SIAT...');
 
-            $.ajax({
-                url: urlFinalize,
-                type: 'POST',
-                headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
-                data: formData,
-                dataType: 'json',
-                success: function(fin) {
-                    isEmittingInvoice = false;
-                    $btn.prop('disabled', false).html(originalBtnHtml);
-                    if (fin && fin.status) {
-                        var invoiceUrl = '{{ url("sales/imprimir_factura") }}/' + saleId;
-                        $('#imprimir-pdf-frame').attr('src', invoiceUrl);
-                        $('#imprimir-factura-tab-btn').attr('href', invoiceUrl);
-                        $('#imprimir-step-1').hide();
-                        $('#imprimir-step-2').show();
-                        $('#imprimir-back-btn').hide();
-                        if ($.fn.DataTable.isDataTable('#sale-table')) {
-                            $('#sale-table').DataTable().ajax.reload(null, false);
+                var formData = {
+                    sale_id: saleId,
+                    sales_razon_social: $('input[name="sales_razon_social"]').val(),
+                    sales_email: $('input[name="sales_email"]').val(),
+                    sales_tipo_documento: $('select[name="sales_tipo_documento"]').val() || $('#imprimir_sales_tipo_documento_id').val(),
+                    sales_valor_documento: valorDocModal,
+                    sales_complemento_documento: $('input[name="sales_complemento_documento"]').val(),
+                    codigo_fijo: $('input[name="codigo_fijo"]').val(),
+                    sales_caso_especial: $('select[name="sales_caso_especial"]').val() || '1',
+                    tipo_factura: $('select[name="tipo_factura"]').val() || '1',
+                    bandera_factura_hidden: '1',
+                    bandera_codigo_documento_sector_hidden: '1',
+                    nro_factura_manual: $('input[name="nro_factura_manual"]').val(),
+                    fecha_manual: $('input[name="fecha_manual"]').val()
+                };
+
+                $.ajax({
+                    url: urlFinalize,
+                    type: 'POST',
+                    headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
+                    data: formData,
+                    dataType: 'json',
+                    success: function(fin) {
+                        isEmittingInvoice = false;
+                        $btn.prop('disabled', false).html(originalBtnHtml);
+                        if (fin && fin.status) {
+                            var invoiceUrl = '{{ url("sales/imprimir_factura") }}/' + saleId;
+                            $('#imprimir-pdf-frame').attr('src', invoiceUrl);
+                            $('#imprimir-factura-tab-btn').attr('href', invoiceUrl);
+                            $('#imprimir-step-1').hide();
+                            $('#imprimir-step-2').show();
+                            $('#imprimir-back-btn').hide();
+                            if ($.fn.DataTable.isDataTable('#sale-table')) {
+                                $('#sale-table').DataTable().ajax.reload(null, false);
+                            }
+                        } else {
+                            var errTxt = (fin && fin.message) ? fin.message : 'Error desconocido del servicio de facturación';
+                            if (typeof Swal !== 'undefined') {
+                                Swal.fire({ icon: 'error', title: 'No se pudo emitir la factura', text: errTxt });
+                            } else {
+                                alert('Error al emitir factura: ' + errTxt);
+                            }
                         }
-                    } else {
-                        alert('Error al emitir factura: ' + (fin.message || 'Error desconocido del servicio de facturación'));
+                    },
+                    error: function(xhr) {
+                        isEmittingInvoice = false;
+                        $btn.prop('disabled', false).html(originalBtnHtml);
+                        var msg = 'Error al contactar con el servicio de facturación.';
+                        try { msg = xhr.responseJSON && xhr.responseJSON.message ? xhr.responseJSON.message : msg; } catch (e) {}
+                        if (typeof Swal !== 'undefined') {
+                            Swal.fire({ icon: 'error', title: 'Error de Facturación', text: msg });
+                        } else {
+                            alert('Error: ' + msg);
+                        }
                     }
-                },
-                error: function(xhr) {
+                });
+            }
+
+            isEmittingInvoice = true;
+
+            // Validación obligatoria de NIT en SIAT antes de facturar desde Lista de Ventas
+            if (tipoDocModal === 5 && casoEspModal === 1) {
+                if (!valorDocModal || !/^\d+$/.test(valorDocModal)) {
                     isEmittingInvoice = false;
-                    $btn.prop('disabled', false).html(originalBtnHtml);
-                    var msg = 'Error al contactar con el servicio de facturación.';
-                    try { msg = xhr.responseJSON && xhr.responseJSON.message ? xhr.responseJSON.message : msg; } catch (e) {}
-                    alert('Error: ' + msg);
+                    if (typeof Swal !== 'undefined') {
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'NIT Inválido',
+                            text: 'Debe ingresar un número de NIT válido (solo dígitos) para facturar con tipo de documento NIT.'
+                        });
+                    } else {
+                        alert('Debe ingresar un número de NIT válido (solo dígitos).');
+                    }
+                    $('input[name="sales_valor_documento"]').focus();
+                    return false;
                 }
-            });
+
+                $btn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin"></i> Validando NIT en SIAT...');
+                var verificarNitUrl = '{{ route('customer.verificar_nit', ':id') }}'.replace(':id', encodeURIComponent(valorDocModal));
+
+                $.ajax({
+                    url: verificarNitUrl,
+                    type: 'GET',
+                    dataType: 'json',
+                    success: function(nitData) {
+                        var codigo = (nitData && nitData.codigo !== undefined && nitData.codigo !== null) ? parseInt(nitData.codigo, 10) : null;
+                        var descripcion = (nitData && nitData.descripcion) ? String(nitData.descripcion) : ((nitData && nitData.message) ? String(nitData.message) : 'NIT no válido en SIAT');
+                        if (codigo === 986) {
+                            enviarEmisionFacturaAjax();
+                        } else {
+                            isEmittingInvoice = false;
+                            $btn.prop('disabled', false).html(originalBtnHtml);
+                            if (typeof Swal !== 'undefined') {
+                                Swal.fire({
+                                    icon: 'error',
+                                    title: 'NIT No Válido en SIAT',
+                                    html: 'El NIT <strong>' + $('<div>').text(valorDocModal).html() + '</strong> no es válido en Impuestos Nacionales (<strong>' + $('<div>').text(descripcion).html() + '</strong>).<br><br>Por favor avise al cliente para verificar su NIT o cambie el tipo de documento antes de facturar.',
+                                    confirmButtonText: 'Entendido'
+                                });
+                            } else {
+                                alert('NIT no válido en SIAT (' + descripcion + '). No se puede facturar.');
+                            }
+                            $('input[name="sales_valor_documento"]').focus();
+                        }
+                    },
+                    error: function() {
+                        isEmittingInvoice = false;
+                        $btn.prop('disabled', false).html(originalBtnHtml);
+                        if (typeof Swal !== 'undefined') {
+                            Swal.fire({
+                                icon: 'error',
+                                title: 'Error validando NIT',
+                                text: 'No se pudo validar el NIT en SIAT. Intente nuevamente antes de facturar.'
+                            });
+                        } else {
+                            alert('No se pudo validar el NIT en SIAT.');
+                        }
+                    }
+                });
+                return false;
+            }
+
+            enviarEmisionFacturaAjax();
         });
 
         // Atrás -> volver a paso 1

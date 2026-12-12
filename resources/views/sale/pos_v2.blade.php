@@ -4611,52 +4611,47 @@
                         alertaPuntoVentaContingencia();
                         return;
                     };
-                    // Caso NIT
-                    var caso_especial = $("input[name='sales_caso_especial_hidden']").val();
-                    var tipo_documento = $("input[name='sales_tipo_documento_hidden']").val();
-                    if (caso_especial == 1 && tipo_documento == 5) {
-
-                        sales_consultarNIT();
-                        // si Codigo 0 => nit activo/inactivo; Código 1 => nit inexistente
-                        console.log('botón confirmarVenta, operación NIT,' + bandera_nit +
-                            ' [0:activo/inactivo; 1:inexistente]');
-                        var bandera_nit = $("input[name='bandera_codigo_excepcion_hidden']").val();
-                        if (bandera_nit != 0 && bandera_confirmacion_nit == false) {
-                            e.preventDefault();
-                            var nit_cliente = $('input[name=sales_valor_documento]').val();
-                            console.log('La venta tiene NIT inexistente, mostrar alerta');
-                            Swal.fire({
-                                icon: 'warning',
-                                title: 'NIT Inexistente',
-                                text: 'El NIT ' + nit_cliente +
-                                    ' no está registrado en Impuestos Nacionales',
-                                showCancelButton: true,
-                                confirmButtonText: 'Continuar la venta',
-                                cancelButtonText: 'Cancelar',
-                            }).then((result) => {
-                                if (result.isConfirmed) {
-                                    // el cliente confirma que desea continuar la venta con su NIT todo inválido
-                                    console.log(
-                                        'NIT: el cliente confirma que desea continuar la venta con su NIT todo inválido'
-                                    );
-                                    $("input[name='bandera_codigo_excepcion_hidden']").val(1);
-                                    bandera_confirmacion_nit = true;
-                                    console.log('La bandera de confirmación es => ' +
-                                        bandera_confirmacion_nit);
-
-                                } else if (result.dismiss === Swal.DismissReason.cancel) {
-                                    // La venta de detiene, con opción de volver a digitar el NIT;
-                                    console.log('NIT: el cliente cancela la venta');
-                                    bandera_confirmacion_nit = false;
-                                    console.log('La bandera de confirmación es => ' +
-                                        bandera_confirmacion_nit);
+                    // Caso NIT: validación obligatoria en SIAT (no permite facturar si el NIT no es válido)
+                    var caso_especial = parseInt($("input[name='sales_caso_especial_hidden']").val() || 1, 10);
+                    var tipo_documento = parseInt($("input[name='sales_tipo_documento_hidden']").val() || 0, 10);
+                    if (caso_especial === 1 && tipo_documento === 5) {
+                        var nit_cliente = $.trim($('input[name="sales_valor_documento"]').val() || $('#sales_valor_documento_v2').val() || '');
+                        var nitResultV2 = null;
+                        if (typeof sales_consultarNIT === 'function') {
+                            nitResultV2 = sales_consultarNIT();
+                        } else if (nit_cliente && /^\d+$/.test(nit_cliente)) {
+                            var nitUrlV2 = '{{ route('customer.verificar_nit', ':id') }}'.replace(':id', encodeURIComponent(nit_cliente));
+                            $.ajax({
+                                url: nitUrlV2,
+                                type: 'GET',
+                                async: false,
+                                success: function(data) {
+                                    var cod = (data && data.codigo !== undefined) ? parseInt(data.codigo, 10) : null;
+                                    nitResultV2 = {
+                                        valid: cod === 986,
+                                        codigo: cod,
+                                        descripcion: (data && data.descripcion) ? data.descripcion : 'NIT no válido en SIAT'
+                                    };
+                                },
+                                error: function() {
+                                    nitResultV2 = { valid: false, codigo: null, descripcion: 'No se pudo consultar el NIT en SIAT' };
                                 }
                             });
-                            console.log('La bandera de confirmación es => ' + bandera_confirmacion_nit);
-                            if (bandera_confirmacion_nit != true) {
-                                ocultarSpinner();
-                                return;
-                            };
+                        } else {
+                            nitResultV2 = { valid: false, codigo: null, descripcion: 'Ingrese un número de NIT válido (solo dígitos)' };
+                        }
+
+                        if (!nitResultV2 || nitResultV2.valid !== true) {
+                            e.preventDefault();
+                            var detalleV2 = (nitResultV2 && nitResultV2.descripcion) ? nitResultV2.descripcion : 'NIT INEXISTENTE O INVÁLIDO';
+                            Swal.fire({
+                                icon: 'error',
+                                title: 'NIT No Válido en SIAT',
+                                html: 'El NIT <strong>' + $('<div>').text(nit_cliente).html() + '</strong> no es válido en Impuestos Nacionales (<strong>' + $('<div>').text(detalleV2).html() + '</strong>).<br><br>Por favor avise al cliente para verificar su NIT o cambie el tipo de documento antes de facturar.',
+                                confirmButtonText: 'Entendido'
+                            });
+                            ocultarSpinner();
+                            return;
                         }
                     }
                     // fin NIT

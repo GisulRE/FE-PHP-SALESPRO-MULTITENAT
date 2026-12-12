@@ -245,36 +245,120 @@
         $('.selectpicker').selectpicker('refresh');
     }
 
+    // Estado de validación obligatoria de NIT en SIAT
+    window.__salesNitValidationState = {
+        nit: '',
+        valid: false,
+        codigo: null,
+        descripcion: ''
+    };
+
+    function sales_resetNitValidationState() {
+        window.__salesNitValidationState = {
+            nit: '',
+            valid: false,
+            codigo: null,
+            descripcion: ''
+        };
+        $("input[name='sales_valor_documento']").removeClass('is-valid is-invalid');
+        $("input[name='bandera_codigo_excepcion_hidden']").val(0);
+    }
+
+    $(document).on('input', "input[name='sales_valor_documento']", function() {
+        sales_resetNitValidationState();
+        $('.invalid-feedback').hide();
+        $('.valid-feedback').hide();
+    });
+
+    $(document).on('blur', "input[name='sales_valor_documento']", function() {
+        var tipoDoc = parseInt($('#sales_tipo_documento_id').val() || $("input[name='sales_tipo_documento_hidden']").val() || 0, 10);
+        var casoEsp = parseInt($('#sales_caso_especial_id').val() || $("input[name='sales_caso_especial_hidden']").val() || 1, 10);
+        var nitVal = $.trim($(this).val() || '');
+        if (tipoDoc === 5 && casoEsp === 1 && nitVal !== '') {
+            sales_consultarNIT();
+        }
+    });
+
     function sales_consultarNIT() {
-        var url = '{{ route('customer.verificar_nit', ':id') }}';
-        var nit = $("input[name='sales_valor_documento']").val();
-        url = url.replace(':id', nit);
+        var $nitInput = $("input[name='sales_valor_documento']");
+        var nit = $.trim($nitInput.val() || '');
         $('#sales_verificarNIT').show(300);
+
+        if (!nit || !/^\d+$/.test(nit)) {
+            window.__salesNitValidationState = {
+                nit: nit,
+                valid: false,
+                codigo: null,
+                descripcion: 'Ingrese un número de NIT válido (solo dígitos).'
+            };
+            $("input[name='bandera_codigo_excepcion_hidden']").val(0);
+            $nitInput.removeClass('is-valid').addClass('is-invalid');
+            $('.invalid-feedback').text('Respuesta Siat: ' + window.__salesNitValidationState.descripcion).show();
+            $('.valid-feedback').hide();
+            return window.__salesNitValidationState;
+        }
+
+        var url = '{{ route('customer.verificar_nit', ':id') }}';
+        url = url.replace(':id', encodeURIComponent(nit));
+
+        var resultState = {
+            nit: nit,
+            valid: false,
+            codigo: null,
+            descripcion: 'No se pudo validar el NIT en SIAT.'
+        };
 
         $.ajax({
             url: url,
             type: "GET",
             async: false,
             success: function(data) {
-                console.log("operación sales_consultarNIT, respuesta => " + data['codigo'] + ' - ' + data[
-                    'descripcion']);
+                var codigo = (data && data['codigo'] !== undefined && data['codigo'] !== null) ? parseInt(data['codigo'], 10) : null;
+                var descripcion = (data && data['descripcion']) ? String(data['descripcion']) : ((data && data['message']) ? String(data['message']) : 'Sin respuesta del servicio SIAT');
+                console.log("operación sales_consultarNIT, respuesta => " + codigo + ' - ' + descripcion);
 
-                if (data['codigo'] == 994) {
-                    // El NIT es INEXISTENTE
-                    $("input[name='bandera_codigo_excepcion_hidden']").val(1);
-                    $('.invalid-feedback').text('Respuesta Siat: ' + data['descripcion']);
-                    $('.invalid-feedback').show();
-                    $('.valid-feedback').hide();
-                } else {
-                    // El NIT es válido o inactivo
+                // Solo código 986 (NIT ACTIVO) es válido en SIAT para facturar con tipo de documento NIT
+                if (codigo === 986) {
+                    resultState = {
+                        nit: nit,
+                        valid: true,
+                        codigo: 986,
+                        descripcion: descripcion
+                    };
                     $("input[name='bandera_codigo_excepcion_hidden']").val(0);
+                    $nitInput.removeClass('is-invalid').addClass('is-valid');
                     $('.invalid-feedback').hide();
-                    $('.valid-feedback').text('Respuesta Siat: ' + data['descripcion']);
-                    $('.valid-feedback').show();
+                    $('.valid-feedback').text('Respuesta Siat: ' + descripcion).show();
+                } else {
+                    resultState = {
+                        nit: nit,
+                        valid: false,
+                        codigo: codigo,
+                        descripcion: descripcion
+                    };
+                    $("input[name='bandera_codigo_excepcion_hidden']").val(0);
+                    $nitInput.removeClass('is-valid').addClass('is-invalid');
+                    $('.invalid-feedback').text('Respuesta Siat: ' + descripcion).show();
+                    $('.valid-feedback').hide();
                 }
             },
+            error: function() {
+                resultState = {
+                    nit: nit,
+                    valid: false,
+                    codigo: null,
+                    descripcion: 'Error al consultar el NIT en SIAT.'
+                };
+                $("input[name='bandera_codigo_excepcion_hidden']").val(0);
+                $nitInput.removeClass('is-valid').addClass('is-invalid');
+                $('.invalid-feedback').text('Respuesta Siat: ' + resultState.descripcion).show();
+                $('.valid-feedback').hide();
+            }
         });
+
+        window.__salesNitValidationState = resultState;
         $('.selectpicker').selectpicker('refresh');
+        return resultState;
     }
 
     function insertarArroba() {
